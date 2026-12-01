@@ -149,33 +149,34 @@ export function PlayerBar({
 
         <div className="mx-2 min-w-0 flex-1">
           <p className="truncate text-xs font-medium leading-tight text-foreground">{track.title}</p>
-          {/* An error wraps rather than truncates: half a sentence about why
-              there is no sound is worse than none, and the bar is measured, so
-              the table makes room for the extra lines. */}
-          <p
-            role={error ? 'alert' : undefined}
-            className={`text-[0.625rem] leading-tight ${
-              error ? 'whitespace-normal break-words text-destructive' : 'truncate text-muted-foreground'
-            }`}
-          >
-            {error ?? subtitle}
-          </p>
+          <p className="truncate text-[0.625rem] leading-tight text-muted-foreground">{subtitle}</p>
         </div>
-
-        {needsAudio && onAddAudio && (
-          <button
-            onClick={onAddAudio}
-            className="flex h-9 shrink-0 items-center gap-1.5 rounded-md border border-primary/70 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
-          >
-            <FilePlus2 className="h-4 w-4" />
-            Add audio
-          </button>
-        )}
 
         <button onClick={onClose} aria-label="Close player" className={control}>
           <X className="h-4 w-4" />
         </button>
       </div>
+
+      {/* An error gets a row of its own, at full width, and wraps. Squeezed in
+          beside the transport on a phone it ran to seven lines; truncated, it
+          was half a sentence about why there is no sound. The bar is measured,
+          so the table makes room for the extra height. */}
+      {error && (
+        <div className="mx-auto flex w-full max-w-3xl items-center gap-3 border-t border-border px-3 py-2">
+          <p role="alert" className="min-w-0 flex-1 break-words text-xs leading-snug text-destructive">
+            {error}
+          </p>
+          {needsAudio && onAddAudio && (
+            <button
+              onClick={onAddAudio}
+              className="flex h-9 shrink-0 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+            >
+              <FilePlus2 className="h-4 w-4" />
+              Add audio
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

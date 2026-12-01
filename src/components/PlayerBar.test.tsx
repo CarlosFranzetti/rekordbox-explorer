@@ -69,9 +69,9 @@ describe('playing a track when only the library was opened', () => {
 
     expect(container.textContent).toContain('Afterglow');
     const alert = container.querySelector('[role="alert"]')!;
-    expect(alert.textContent).toContain('Only the library was opened');
+    expect(alert.textContent).toContain('Only the library is open');
     // Names the file to look for; a phone picker shows names, not tags.
-    expect(alert.textContent).toContain('afterglow.aiff');
+    expect(alert.textContent).toContain('Afterglow.aiff');
   });
 
   it('offers the way out right there in the bar', async () => {
@@ -143,7 +143,7 @@ describe('playing a track when only the library was opened', () => {
     });
 
     expect(audition.needsAudio).toBe(false);
-    expect(container.textContent).not.toContain('Only the library was opened');
+    expect(container.textContent).not.toContain('Only the library is open');
     expect(container.textContent).not.toContain('Add audio');
   });
 });

@@ -830,42 +830,29 @@ function parseTrackRow(
     return;
   }
   
-  const tempo = dataView.getUint32(rowBase + 0x38, true);
+  const id = dataView.getUint32(rowBase + 0x48, true);
   const genreId = dataView.getUint32(rowBase + 0x3C, true);
   const albumId = dataView.getUint32(rowBase + 0x40, true);
   const artistId = dataView.getUint32(rowBase + 0x44, true);
-  const id = dataView.getUint32(rowBase + 0x48, true);
-  const duration = dataView.getUint16(rowBase + 0x54, true);
   const rating = dataView.getUint8(rowBase + 0x59);
-  const bitrate = dataView.getUint32(rowBase + 0x30, true);
   const keyId = dataView.getUint32(rowBase + 0x20, true);
   const labelId = dataView.getUint32(rowBase + 0x28, true);
   const year = dataView.getUint16(rowBase + 0x50, true);
-  
-  // Security: Validate IDs and values are reasonable (getUint32 always returns 0-0xFFFFFFFF)
-  if (id === 0) {
-    console.error(`parseTrackRow: invalid track ID ${id}`);
-    return;
-  }
-  
-  // Security: Validate tempo is reasonable (0-500 BPM range, stored as BPM * 100)
-  if (tempo > 50000) {
-    console.error(`parseTrackRow: invalid tempo ${tempo} for track ${id}`);
-    return;
-  }
-  
-  // Security: Validate duration is reasonable (0-10 hours in seconds, getUint16 always >= 0)
-  if (duration > 36000) {
-    console.error(`parseTrackRow: invalid duration ${duration} for track ${id}`);
-    return;
-  }
-  
-  // Security: Validate bitrate is reasonable (0-10000 kbps, getUint32 always >= 0)
-  if (bitrate > 10000) {
-    console.error(`parseTrackRow: invalid bitrate ${bitrate} for track ${id}`);
-    return;
-  }
-  
+
+  // A row without an ID cannot be referenced by any playlist; it is not a track.
+  if (id === 0) return;
+
+  // An implausible number blanks that one field. It used to drop the whole
+  // track, which made a real song vanish from the library and from every
+  // playlist it was in — over a column that is only ever displayed. A 32-bit
+  // 192 kHz WAV is 12,288 kbps, so the old 10,000 ceiling removed genuine
+  // hi-res files. Showing "--" for one value is the honest degradation.
+  const rawTempo = dataView.getUint32(rowBase + 0x38, true);
+  const tempo = rawTempo > 100000 ? 0 : rawTempo; // stored as BPM * 100
+  const duration = dataView.getUint16(rowBase + 0x54, true);
+  const rawBitrate = dataView.getUint32(rowBase + 0x30, true);
+  const bitrate = rawBitrate > 100000 ? 0 : rawBitrate;
+
   // Read string offsets (21 u16 values starting at 0x5E)
   const ofsStrings: number[] = [];
   for (let i = 0; i < 21; i++) {

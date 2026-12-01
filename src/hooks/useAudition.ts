@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { decodeAiff, isAiff, type DecodedAudio } from '@/lib/audio/aiff';
 import { decodeWav, isWav } from '@/lib/audio/wav';
 import { formatFor, unsupportedMessage } from '@/lib/audio/formats';
-import { findLoose, looseKey, type LooseAudio } from '@/lib/audio/loose';
+import { findLoose, type LooseAudio } from '@/lib/audio/loose';
 import type { Track } from '@/types/rekordbox';
 
 /**
@@ -189,8 +189,8 @@ export function useAudition(
           } else {
             setNeedsAudio(true);
             setError(
-              `Only the library was opened, not the music. Add ${looseKey(next.filePath) || 'this track'} ` +
-                'from the drive to hear it.'
+              `Only the library is open, not the music. Add ${next.filePath.split('/').pop() || 'this track'} ` +
+                'from your drive to hear it.'
             );
           }
           setLoading(false);
