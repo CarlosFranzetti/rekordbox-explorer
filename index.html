@@ -39,10 +39,76 @@
       content="Browse your rekordbox USB library in the browser. Parses export.pdb locally — no uploads, no installs."
     />
     <meta name="twitter:image" content="/og-image.png" />
+
+    <!-- Styles for the boot screen inside #root below. Inline on purpose: the
+         stylesheet is one of the things that may have failed to arrive. Nothing
+         shows for the first moments, so a normal load never flashes it. -->
+    <style>
+      .boot {
+        min-height: 100vh;
+        min-height: 100dvh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 0.75rem;
+        padding: 1.5rem;
+        box-sizing: border-box;
+        text-align: center;
+        font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+        background: #111317;
+        color: #e6e8eb;
+      }
+      .boot > * {
+        margin: 0;
+        opacity: 0;
+        animation: boot-reveal 0s linear 0.6s forwards;
+      }
+      .boot-title { font-size: 1.125rem; font-weight: 600; }
+      .boot-wait { font-size: 0.875rem; color: #9aa0a8; }
+      .boot > .boot-stuck {
+        max-width: 22rem;
+        font-size: 0.875rem;
+        line-height: 1.5;
+        color: #9aa0a8;
+        animation-delay: 8s;
+      }
+      .boot > .boot-reload {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 44px;
+        padding: 0 1.25rem;
+        border-radius: 0.375rem;
+        background: #00aaff;
+        color: #fff;
+        font-size: 0.875rem;
+        font-weight: 500;
+        text-decoration: none;
+        animation-delay: 8s;
+      }
+      @keyframes boot-reveal { to { opacity: 1; } }
+    </style>
   </head>
 
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <!-- React replaces everything in here when it mounts. If it never does —
+           the download was cut off, or the browser cannot run the bundle — this
+           is all anyone sees, and an error boundary cannot help because React
+           is not running. So it must not be empty, and must work without any
+           JavaScript: the link reloads the page on its own. -->
+      <div class="boot">
+        <p class="boot-title">Rekordbox Explorer</p>
+        <p class="boot-wait">Loading…</p>
+        <p class="boot-stuck">
+          This is taking longer than it should. If nothing appears, reload the page — the
+          connection may have dropped while the app was loading, or this browser may be too
+          old to run it. Your drive is not affected either way.
+        </p>
+        <a class="boot-reload" href="">Reload</a>
+      </div>
+    </div>
     <noscript>Rekordbox Explorer needs JavaScript — it parses your USB entirely in the browser.</noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
