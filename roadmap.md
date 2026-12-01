@@ -28,8 +28,10 @@ Nothing re-lands until these are done.
 
 - [ ] **Capture the actual production error.** Console output or a repro. Everything below
       item 2 is educated guessing without it. → *needs the user*
-- [ ] **Add a React error boundary** around the app. There isn't one, so any render-time
-      throw is a blank white page — which is what a broken deploy looks like from outside.
+- [ ] **Add a React error boundary** around the app. **Done on `main` 2026-12-01**
+      (`AppErrorBoundary`, plus a static boot screen in `index.html` for failures before
+      React mounts). **Still to port to `for-later`** — and there the `reassurance` prop
+      must *not* say the drive is untouched, because the editor can write.
       `src/App.tsx` → `for-later`
 - [ ] **Relax `readFileHeader`'s page-alignment throw** to a warning. It currently rejects
       any `export.pdb` whose size isn't an exact multiple of the page size; the old parser
@@ -63,12 +65,18 @@ Nothing re-lands until these are done.
 | Item | Branch |
 |---|---|
 | GitHub repo topics (`docs/TOPICS.md` has the command) | *repo setting* |
+| **Port the 2026-12-01 `main` work to `for-later`**: crash + boot screens, player outside Chrome (`virtual-fs.ts`, `audio/loose.ts`), XML relocation, feedback links, issue templates are shared. `memorystate.md` §1h–1k. | `for-later` |
+| ~~**Player silent outside desktop Chrome**~~ — fixed on `main` 2026-12-01. A tap on a phone did nothing at all. The bar now always appears and says why; audio can be added by hand; Firefox and Safari can open a whole drive. | done on `main` |
+| ~~**Tracks dropped over one implausible field**~~ — fixed on `main` 2026-12-01. Bitrate over 10,000 kbps removed real 32-bit/192 kHz files from the library. The field is blanked, the track kept. **Audit `for-later`'s parser for the same.** | `for-later` |
+| ~~**Re-root track locations in a rekordbox XML**~~ (issue #10) — done on `main` 2026-12-01. | done on `main` |
+| Try the phone flow on a **physical iPhone**. Verified only in an emulated profile. | *needs the user* |
+| Parser test coverage on `main`: there is no `rekordbox-parser.test.ts`, which is how §1k went unnoticed. Port the synthetic-database fixture from `for-later`. | `main` |
 | Upload `og-image.png` as GitHub social preview | *repo setting* |
 | ~~**Promote the pinned Vercel deployment**~~ — the Instant-Rollback pin is lifted and pushes auto-promote again; production verified current 2026-09-01 | done |
 | **Enable Web Analytics** — `<Analytics />` is mounted on both branches but the project has it off, so every beacon is dropped. Not doable from an agent container: `get_web_analytics` returns `404 Web Analytics not found` and the Vercel MCP surface has no toggle. One dashboard click, no redeploy needed. | *Vercel setting* |
 | **Delete the two dead branches** — `claude/rekordbox-playlist-export-7wndye` and `zz-delete-probe`. Blocked by the proxy's `HTTP 403` on ref deletion; see the note at the top of this file. | *repo setting* |
 | Deployment Protection — resolved, no action needed: production domain is public, all previews and branch aliases are SSO-gated and `noindex`. See `memorystate.md` §1b. | *Vercel setting* |
-| Bundle: `main`'s main chunk is 491 KB (161 KB gzipped) now that jsPDF is lazy, `for-later`'s is ~560 KB — code-split the dialogs | both |
+| Bundle: `main`'s main chunk is 509 KB (168 KB gzipped) now that jsPDF is lazy, `for-later`'s is ~560 KB — code-split the dialogs | both |
 | Web Worker for parsing (large libraries block the main thread) | `for-later` |
 | ~~Mobile layout is broken on `main`~~ — **not a bug.** The `Sheet` drawer on `for-later` was the regression and has been reverted: playlists and the full column set are visible on a phone, same layout as desktop. Pinned by `LibraryView.mobile.test.tsx`. | done 2026-08-27 |
 | ~~**`main` never got the column half of that decision**~~ — it kept a `MOBILE_COLUMNS` array collapsing a phone to Title/Artist/Album, and had no pinning test. Caught 2026-10-26 by rendering at 390px; fixed and pinned the same day. | done 2026-10-26 |
@@ -219,6 +227,12 @@ next/previous follow the current sort and filter.
 - [ ] Remember volume across sessions.
 - [ ] Media Session API so the OS lock screen and headphone buttons work.
 - [ ] **Volume / gain control.** There is none — playback is at system volume.
+- [x] **Works without the File System Access API** (`main`, 2026-12-01): a whole drive via
+      a directory input in Firefox and Safari; on a phone, **Add audio** matches picked
+      files to tracks by name. Never silent — the bar always says why there is no sound.
+- [ ] Keyboard shortcuts (space, arrows) and total playing time for the visible list.
+- [ ] Remember added audio between visits, so a phone user does not re-pick every time.
+      Needs IndexedDB and a size cap; ask before building.
 
 ## P6 — Open-source hygiene → `main`
 

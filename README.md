@@ -1,6 +1,8 @@
 <div align="center">
 
-# 🎧 Rekordbox Explorer
+<img src="public/favicon.svg" width="96" height="96" alt="Rekordbox Explorer — a hard drive in a circle">
+
+# Rekordbox Explorer
 
 **Your rekordbox USB, in the browser. No uploads. No installs.**
 
@@ -9,6 +11,7 @@
 [Player compatibility](#will-my-player-read-it) ·
 [Auditioning](#auditioning-tracks) ·
 [When a drive dies](#when-a-drive-dies) ·
+[Thank you, testers](#thank-you-beta-testers) ·
 [Project state](#project-state) ·
 [Support it](#support-the-project)
 
@@ -29,6 +32,7 @@ machine.
 | 🔍 **Search and sort** | Resizable, reorderable columns. Browse raw files too. |
 | ▶️ **Auditions your tracks** | Play straight off the stick — including AIFF, which no Chromium can play on its own. |
 | 🚑 **Rescues a drive that died** | Finds an intact library when the one rekordbox uses was cut off mid-write. |
+| 🔀 **Points an XML at a new drive** | Moved your music, or carrying a collection from Mac to PC? Rewrites the track locations in a rekordbox XML and touches nothing else. |
 | 📄 **PDF setlists** | Printable, respects your visible columns. |
 | 🎛️ **Tells you the truth about hardware** | Which players will read this drive, and which will not. |
 | 🌗 **Readable in a dark booth** | Four themes, font scaling, works on a phone. |
@@ -36,11 +40,17 @@ machine.
 ## Quick start
 
 1. Plug in your rekordbox USB.
-2. Open the app in **Chrome, Edge or Opera** on a desktop.
-3. Click **Select USB or Folder** and pick the drive's root.
+2. Open the app and click **Select USB or Folder**, then pick the drive's root.
 
-**On iPhone / iPad / Safari / Firefox:** these browsers cannot open folders. Tap
-**Select export.pdb File**, then navigate to `PIONEER` → `rekordbox` → `export.pdb`.
+| Browser | What you can open | Auditioning |
+|---|---|---|
+| **Chrome, Edge, Opera** (desktop) | The whole drive | ✅ straight off the stick |
+| **Firefox, Safari** (desktop) | The whole drive. The browser words its prompt as an "upload" — it is not one; the files are read in place and never leave your computer. | ✅ straight off the stick |
+| **iPhone, iPad** | `export.pdb` on its own: tap **Select export.pdb File**, then `PIONEER` → `rekordbox` → `export.pdb` | ✅ tap a track, then **Add audio** and pick its file — or several at once |
+| **Android** | Whichever of the above the browser supports; the app checks and offers it | ✅ |
+
+Until this release a tap on a phone did nothing at all — no player, no message. If that
+was you: sorry, and thank you for coming back.
 
 ## Will my player read it?
 
@@ -63,6 +73,10 @@ both libraries can live on the same stick.
 
 Double-click a row (single tap on a phone) and it plays from the stick. The queue is
 whatever is on screen, so skip forward and back follow your current sort and filter.
+
+Where only `export.pdb` could be opened, the player says so, names the file it needs, and
+offers **Add audio**. Files are matched to tracks by name, and the track starts the moment
+its file arrives.
 
 | Format | Plays? |
 |---|---|
@@ -91,6 +105,53 @@ you import to have rekordbox rebuild the drive properly.
 It also tells you when a file is *unwritten* rather than corrupt. Those are different
 problems, and only one of them has a fix.
 
+## Moving a library to another drive
+
+A rekordbox collection XML lists every track by absolute path. Move the music, rename the
+drive, or carry the XML from a Mac to a PC, and rekordbox imports your playlists with every
+track missing.
+
+**Moved your music? Point a rekordbox XML at the new drive**, on the opening screen, reads
+the XML, shows you where its tracks currently live and how many are under each location,
+and rewrites the front of those paths — `D:/Music/` to `E:/DJ/`, `/Volumes/OLD/` to
+`/Volumes/NEW/`. You download a new file; **the original is not modified**, and everything
+outside the changed paths is byte-for-byte identical. It needs no drive, so it works on a
+phone. Requested in [#10](https://github.com/CarlosFranzetti/rekordbox-explorer/issues/10).
+
+## Thank you, beta testers
+
+This is a beta, and the people using it are the test team. Specifically:
+
+- **The 31 of you who starred the repository** — seven on one day in January 2026, and a
+  steady trickle since. That is how we know it is being found.
+- **[@DRCRecoveryData](https://github.com/DRCRecoveryData)**, who asked in
+  [#10](https://github.com/CarlosFranzetti/rekordbox-explorer/issues/10) for a way to
+  re-root track locations onto another drive. That request is now the relocation tool above.
+- **Everyone who opened it in Safari, Firefox or on a phone.** Those were exactly the places
+  it was weakest: folders could not be opened and the player stayed silent. Both are fixed
+  in this release because that is where people were actually using it.
+
+### Please send feedback
+
+It decides what gets built next. Thirty seconds is enough:
+
+- **[Something broke](https://github.com/CarlosFranzetti/rekordbox-explorer/issues/new?template=bug_report.yml)** —
+  say which browser and device, and paste the message you saw. If the app shows *This
+  screen crashed*, tap **Copy error details** and paste that; it is everything a fix needs.
+- **[Something is missing](https://github.com/CarlosFranzetti/rekordbox-explorer/issues/new?template=feature_request.yml)** —
+  tell us what you were trying to get done. "I was at a gig and needed to…" is the most
+  useful sentence you can write.
+
+Please **do not attach `export.pdb`** or anything else from your drive to a public issue —
+it contains your whole library. If a file is needed, we will ask.
+
+### What we are looking at next
+
+Waveforms and cue points on the scrubber (the data is already on every stick), lock-screen
+and headphone-button control, keyboard shortcuts, total playlist time, and — the big one —
+**building playlists from a phone**. Which of these matters to you is exactly the feedback
+we are asking for. The full list is in [`roadmap.md`](roadmap.md).
+
 ## Project state
 
 Two branches, on purpose:
@@ -105,8 +166,9 @@ work is intact on `for-later`; nothing was lost. What is known, what is suspecte
 what has to happen before it re-lands is written up in **[`memorystate.md`](memorystate.md)**
 and **[`roadmap.md`](roadmap.md)**.
 
-**If you hit a bug, a console error is worth more than a bug report.** That is the one
-thing currently blocking the editor from shipping.
+A crash on `main` no longer leaves a blank page: it shows what happened, says your drive is
+untouched, and offers the error text to copy. **That text is worth more than any bug
+report** — it is the one thing that was missing when the editor was rolled back.
 
 ## Documentation
 

@@ -42,6 +42,10 @@ jsPDF · react-qr-code · Vitest. **No backend.**
 | `src/components/PlaylistSidebar.tsx` | Playlist tree, settings, theme/font |
 | `src/components/TrackTable.tsx` | Resizable, sortable, drag-and-drop columns |
 | `src/components/PlayerBar.tsx` | Audition transport, floating at the bottom |
+| `src/components/AppErrorBoundary.tsx` | Crash screen. The static boot screen in `index.html` covers what it cannot. |
+| `src/components/RelocateXmlDialog.tsx` · `src/lib/xml-relocate.ts` | Re-root track locations in a rekordbox XML |
+| `src/lib/virtual-fs.ts` | Read-only directory handle over a directory input — Firefox, Safari |
+| `src/lib/audio/loose.ts` | Audio picked file by file, matched to tracks by name — phones |
 | `src/lib/rekordbox-parser.ts` | Binary `.pdb` parser — the core engine |
 | `src/lib/pdf-export.ts` | PDF generation |
 | `src/lib/audio/formats.ts` | Runtime codec probe — native, decode, or unsupported |
@@ -67,8 +71,9 @@ builds `index.html`, so it never ships.
 
 ## Important notes
 
-- **File System Access API** for folders (Chrome/Edge/Opera). Safari/iOS falls back to a
-  single-file input and is read-only.
+- **File System Access API** for folders (Chrome/Edge/Opera). Firefox and desktop Safari
+  get the whole drive through a directory input wrapped by `virtual-fs.ts`. iOS gets
+  `export.pdb` on its own, plus audio added by hand. All three are read-only.
 - **Themes** are CSS variables in `src/index.css`: `dark`, `midnight`, `light` (sepia),
   `arctic`. Primary is `hsl(200 100% 50%)` = `#00AAFF`.
 - **Icons** in `public/` are the hard-drive-in-a-circle mark, all local. The originals
@@ -129,12 +134,33 @@ hardcoded list is wrong on somebody's machine and the failure mode is silence.
   claims. A rescued file declares its original size; trusting that reads past the end.
 - A format nothing can decode (ALAC) is **named in the message**, with the reassurance
   that the track still plays on a CDJ. Never fail silently.
+- **`play()` selects the track before anything can fail.** It once returned early when
+  there was no drive handle, the bar renders nothing without a track, and so a tap on a
+  phone did nothing at all. Pinned by `PlayerBar.test.tsx`.
+- Loose files match tracks by name, **NFC-normalised and case-folded**. Drop either and an
+  accented title silently never plays.
+- **Check the player on a phone profile, not just in tests.** And run headless browser
+  checks with `LANG=C.UTF-8`, or non-ASCII filenames fail for reasons unrelated to the app.
 - The bar publishes `--player-h`, measured to the bottom of the viewport, and the track
   table reserves that much padding. It is measured rather than a constant because the
   bar grows when an error line appears.
 - **Leave the padding around the seek row alone.** The handle is 18px with a 3px ring,
   so its hit area nearly fills its row; without the gap, a thumb aiming for the
   scrubber lands on the play button.
+
+## XML relocation (`src/lib/xml-relocate.ts`)
+
+**Edit the text, never parse and re-serialise.** A DOM round trip reorders attributes and
+normalises quoting and line endings across a DJ's entire library. Only the bytes of a
+matching `Location` prefix may change; read with `readXmlExactly`, never `File.text()`,
+which drops the byte order mark.
+
+## Crash handling
+
+`AppErrorBoundary` takes its reassurance as a prop. `main` may say the drive is untouched;
+**`for-later` may not** — the editor writes. Errors before React mounts are covered by the
+static boot screen inside `#root` in `index.html`; do not move it out of `#root`, React
+replacing it is the whole mechanism.
 
 ## Writing for users
 

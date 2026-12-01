@@ -253,6 +253,34 @@ protection, but has no analytics toggle. `<Analytics />` is already mounted in t
 both branches, so the moment a human flips it on in the dashboard, beacons start counting —
 no redeploy needed.
 
+**The built-in GitHub tools were retired on 2026-11-30.** `gh api` (REST only — GraphQL
+is refused, so `gh pr`, `gh issue` and the other porcelain commands fail) is the route now,
+but the token in this container was invalid when tried: public reads work, traffic and
+clone statistics do not, and nothing can be written. So repository topics, the social
+preview, replying on an issue and deleting the dead branches all still need the owner.
+
+## 7a. The session of 2026-11-30 / 12-01 — what went wrong first
+
+Worth recording because the failures were process failures, not code ones.
+
+- **Work was lost twice to the container being recycled**, and once more when four
+  parallel subagents hit the usage limit together and died mid-task with nothing pushed.
+  The error boundary was written three times. The rule since: commit and push in small
+  steps to a `wip/*` branch, and give each subagent that same instruction. One agent that
+  had been told so (`wip/xml-relocate`) delivered; the ones that had not, did not.
+- **Fewer, narrower agents.** The run that worked used two — a self-contained library
+  with a precise spec, and a web-research brief — while the orchestrator did the
+  cross-cutting player work itself. The research agent ran out of search credits and came
+  back mostly "unverified"; that was reported as such rather than filled in.
+- **The player was declared working three times** on the strength of unit tests, while a
+  tap on a phone did nothing. `memorystate.md` §1i. A browser run against a synthetic
+  stick, in a phone profile, is what finally showed it — and the same run turned up the
+  parser dropping tracks (§1k), which no test covered because `main` has no parser test.
+- **A synthetic stick is cheap.** The fixture builder on `for-later`
+  (`src/test/fixtures/pdb-fixture.ts`) plus forty lines writing a WAV and an AIFF gives a
+  drive that loads and plays. Note the fixture takes BPM as a plain number and multiplies
+  by 100 itself.
+
 ## 8. Standing constraints
 
 Violating any of these has broken something before.

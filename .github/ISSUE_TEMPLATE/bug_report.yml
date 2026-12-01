@@ -1,0 +1,58 @@
+name: Something broke
+description: A drive that would not open, a track that would not play, a blank screen, a wrong number.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for testing this. A report with the browser and the exact message is usually enough to fix it.
+
+        **Please do not attach your `export.pdb` or any file from your drive to a public issue** — it contains your whole library. If a file is needed, we will ask and arrange a private way to send it.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, what you got instead.
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Error details
+      description: If you saw the "This screen crashed" page, tap **Copy error details** and paste here. Otherwise paste any message the app showed, word for word.
+      render: text
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and device
+      placeholder: Chrome 131 on Windows 11 / Safari on iPhone 15 (iOS 18.1) / Firefox on macOS
+    validations:
+      required: true
+  - type: dropdown
+    id: how
+    attributes:
+      label: How did you open the library?
+      options:
+        - Selected the USB or a folder
+        - Picked export.pdb on its own
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: gear
+    attributes:
+      label: rekordbox version and player, if you know them
+      placeholder: rekordbox 7.0.4, CDJ-3000
+  - type: dropdown
+    id: stage
+    attributes:
+      label: Where did it go wrong?
+      multiple: true
+      options:
+        - Opening the drive
+        - Browsing or searching
+        - Playing a track
+        - PDF export
+        - Recovery
+        - Relocating an XML
+        - Something else

@@ -1,0 +1,20 @@
+name: Something is missing
+description: A thing you wish this did. Small ideas welcome.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: job
+    attributes:
+      label: What were you trying to get done?
+      description: The situation matters more than the feature. "I was at a gig and needed to…" is the most useful sentence you can write.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would have helped?
+  - type: input
+    id: setup
+    attributes:
+      label: Your setup
+      description: Phone or computer, browser, rekordbox version, players you use.

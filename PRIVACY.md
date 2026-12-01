@@ -8,6 +8,13 @@ file paths and drive contents are never transmitted anywhere.
 
 Verify it yourself: open DevTools → Network, load a drive, and watch. Nothing goes out.
 
+**Firefox and Safari call it an "upload". It is not one.** Those browsers have no folder
+picker, so on `main` the drive is opened through a directory input, and the browser's own
+prompt asks whether to *upload* the folder. That is its word for letting the page read the
+files. They are read in place, in your browser, exactly as in Chrome, and are not sent
+anywhere. The same goes for **Add audio** on a phone and for the XML relocation tool: the
+file is read locally, and the result is a download generated in your browser.
+
 **Audio is no exception.** Playing a track reads that file from your drive into browser
 memory and decodes it there — AIFF and some WAV variants are decoded by code in this app,
 because no Chromium can play them. The audio is never uploaded, streamed, or sent to a
