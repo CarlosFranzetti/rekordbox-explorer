@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createVirtualRoot } from '../virtual-fs';
 import { fileAtPath } from './file';
 
@@ -14,6 +14,11 @@ describe('exported audio paths', () => {
     expect(await fileAtPath(createVirtualRoot([audio]), '/Contents/Artist/song.mp3')).toBe(audio);
   });
 
+  it('keeps exact paths for a USB itself named Contents', async () => {
+    const audio = file('Contents/Contents/Artist/song.mp3');
+    expect(await fileAtPath(createVirtualRoot([audio]), '/Contents/Artist/song.mp3')).toBe(audio);
+  });
+
   it('plays from Contents without requiring individual files', async () => {
     const audio = file('Contents/Artist/song.mp3');
     expect(await fileAtPath(createVirtualRoot([audio]), '/Contents/Artist/song.mp3')).toBe(audio);
@@ -21,6 +26,19 @@ describe('exported audio paths', () => {
 
   it('does not substitute another artist’s file with the same name', async () => {
     const audio = file('Contents/Other Artist/song.mp3');
-    expect(await fileAtPath(createVirtualRoot([audio]), '/Contents/Artist/song.mp3')).toBeNull();
+    await expect(fileAtPath(createVirtualRoot([audio]), '/Contents/Artist/song.mp3')).rejects.toThrow('Could not find “Artist”');
   });
+
+  it('distinguishes a permission failure from a missing file', async () => {
+    const root = { name: 'USB', getDirectoryHandle: vi.fn().mockRejectedValue(new DOMException('Denied', 'NotAllowedError')) } as unknown as FileSystemDirectoryHandle;
+    await expect(fileAtPath(root, '/Contents/Artist/song.mp3')).rejects.toThrow('Access to “USB/Contents” was denied');
+  });
+
+  it('reports a file that exists but cannot be read from the USB', async () => {
+    const root = { name: 'Contents', getDirectoryHandle: vi.fn().mockRejectedValue(new DOMException('Missing', 'NotFoundError')), getFileHandle: vi.fn().mockResolvedValue({
+      getFile: vi.fn().mockRejectedValue(new DOMException('Disconnected', 'NotReadableError')),
+    }) } as unknown as FileSystemDirectoryHandle;
+    await expect(fileAtPath(root, '/Contents/song.mp3')).rejects.toThrow('could not read “Contents/song.mp3” (NotReadableError)');
+  });
+
 });

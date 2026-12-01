@@ -35,6 +35,14 @@ it('automatically plays after connecting a folder and reuses it for the next tra
   render(<Harness />);
   await act(async () => { await audition.play(tracks[0]); });
   expect(audition.needsAudio).toBe(true);
+  const deniedRoot = {
+    name: 'Contents',
+    getDirectoryHandle: vi.fn().mockRejectedValue(new DOMException('Denied', 'NotAllowedError')),
+  } as unknown as FileSystemDirectoryHandle;
+  await act(async () => { connect(deniedRoot); });
+  expect(audition.error).toContain('Access to “Contents/Contents” was denied');
+  expect(audition.needsAudio).toBe(true);
+  expect(audition.playing).toBe(false);
   await act(async () => { connect(createVirtualRoot(files)); });
   expect(audition.playing).toBe(true);
   expect(audition.needsAudio).toBe(false);

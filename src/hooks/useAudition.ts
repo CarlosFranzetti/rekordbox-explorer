@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { decodeAiff, isAiff, type DecodedAudio } from '@/lib/audio/aiff';
 import { decodeWav, isWav } from '@/lib/audio/wav';
 import { formatFor, unsupportedMessage } from '@/lib/audio/formats';
-import { fileAtPath } from '@/lib/audio/file';
+import { AudioFileAccessError, fileAtPath } from '@/lib/audio/file';
 import { findLoose, type LooseAudio } from '@/lib/audio/loose';
 import type { Track } from '@/types/rekordbox';
 
@@ -156,21 +156,21 @@ export function useAudition(
         // The drive first, then anything picked by hand. With neither there is
         // still a track selected and a bar on screen saying why it is silent —
         // returning early here used to make a tap on a phone do nothing at all.
-        const file =
-          (root ? await fileAtPath(root, next.filePath) : null) ?? findLoose(loose, next.filePath);
+        let file = findLoose(loose, next.filePath);
+        if (root) {
+          try {
+            file = await fileAtPath(root, next.filePath);
+          } catch (lookupError) {
+            // An explicitly supplied file can still recover an unavailable USB.
+            if (!file) throw lookupError;
+          }
+        }
         if (!file) {
           setNeedsAudio(true);
-          if (root) {
-            setError(
-              `That file is not on this drive — the library lists it at ${next.filePath}, ` +
-                'but nothing is there. Connect the USB drive or its Contents folder.'
-            );
-          } else {
-            setError(
-              `Only the library is open, not the music. Add ${next.filePath.split('/').pop() || 'this track'} ` +
-                'from your drive, or connect the music folder once to play all its tracks.'
-            );
-          }
+          setError(
+            `Only the library is open, not the music. Add ${next.filePath.split('/').pop() || 'this track'} ` +
+              'from your drive, or connect the music folder once to play all its tracks.'
+          );
           setLoading(false);
           setPlaying(false);
           return;
@@ -273,6 +273,7 @@ export function useAudition(
         setPlaying(true);
         setLoading(false);
       } catch (err) {
+        if (err instanceof AudioFileAccessError) setNeedsAudio(true);
         setError(err instanceof Error ? err.message : 'That track could not be played.');
         setPlaying(false);
         setLoading(false);
