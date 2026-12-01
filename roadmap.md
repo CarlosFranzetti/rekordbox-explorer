@@ -5,7 +5,7 @@ Every item says **which branch it belongs on**. Two branches are live:
 | Branch | What it is | Deploys? |
 |---|---|---|
 | **`main`** | The stable **viewer** + current icon set. What production serves. | Production — builds and promotes automatically (the old Instant-Rollback pin is lifted; see `memorystate.md` §1) |
-| **`for-later`** | The parked **editor** release: PDB writer, backups, commit pipeline, device registry, exports, parser rewrite, 264 tests. | Preview — auto-deploys to `rekordbox-explorer-git-for-later-carlosfranzettis-projects.vercel.app` |
+| **`for-later`** | The parked **editor** release: PDB writer, backups, commit pipeline, device registry, exports, parser rewrite, 276 tests. | Preview — auto-deploys to `rekordbox-explorer-git-for-later-carlosfranzettis-projects.vercel.app` |
 
 Two other remote branches are dead weight: `claude/rekordbox-playlist-export-7wndye`
 (stale, superseded by these two) and `zz-delete-probe` (created to diagnose the deletion
