@@ -151,7 +151,7 @@ is reported by name, with the note that the track still plays on a CDJ.
 
 ## 7. Testing
 
-`npm test` — 264 tests on `for-later`, 123 on `main`. No network, no real filesystem.
+`npm test` — 276 tests on `for-later`, 180 on `main`. No network, no real filesystem.
 
 Two fixtures do the heavy lifting:
 
@@ -179,13 +179,14 @@ Two fixtures do the heavy lifting:
 
 ## 8. Browser support
 
-| Capability | Chrome / Edge / Opera | Safari / Firefox / iOS |
-|---|---|---|
-| Open a folder | ✅ | ❌ |
-| Read `export.pdb` | ✅ | ✅ via file picker |
-| Edit, back up, restore | ✅ | ❌ |
-| Audition tracks | ✅ (AIFF/WAV decoded locally) | ✅ for the single file picked |
-| Export / print | ✅ | ✅ |
+| Capability | Chrome / Edge / Opera | Firefox / desktop Safari | iOS |
+|---|---|---|---|
+| Open a folder | ✅ | ✅ read-only, via a directory input (`main`; not yet on `for-later`) | ❌ |
+| Read `export.pdb` | ✅ | ✅ | ✅ via file picker |
+| Edit, back up, restore | ✅ | ❌ | ❌ |
+| Audition tracks | ✅ | ✅ (`main`) | ✅ after **Add audio** (`main`) |
+| Export / print | ✅ | ✅ | ✅ |
+| Relocate an XML | ✅ (`main`) | ✅ (`main`) | ✅ (`main`) |
 
 Write support is gated on `supportsWriteAccess()` — `showDirectoryPicker` plus
 `FileSystemFileHandle.prototype.createWritable`. The directory is picked `mode: 'read'` and

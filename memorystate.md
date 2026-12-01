@@ -8,7 +8,7 @@ behind it — what was tried before it worked, the exact failure shape of the dr
 recovered, the beliefs that turned out wrong — lives in [`memory.md`](memory.md). Read that
 when something here looks arbitrary and you want to know why.
 
-**Updated:** 2026-10-26 · **Live version:** 0.2.x (viewer) · **Parked version:** 0.3.0 (editor)
+**Updated:** 2026-12-01 · **Live version:** 0.2.x (viewer) · **Parked version:** 0.3.0 (editor)
 
 ---
 
@@ -21,8 +21,14 @@ when something here looks arbitrary and you want to know why.
 | **`for-later`** | The full playlist-**editor** release, parked and unmerged, kept in step with every `main` feature above |
 | **PR #9** | Merged, then rolled back. History intact. |
 
-Both branches build clean and pass their suites — `main` 123 tests, `for-later` 264.
+Both branches build clean and pass their suites — `main` 180 tests, `for-later` 276.
 Everything added since the rollback is now live.
+
+**`main` is ahead of `for-later` as of 2026-12-01.** The crash screen and boot screen
+(§1h) are on both. Four things landed on `main` only and are *not yet ported*: the player
+working outside Chrome (§1i), the XML relocation tool (§1j), the parser no longer dropping
+tracks over one implausible field (§1k), and the landing-screen feedback link. Porting
+them is roadmap P2.
 
 ### How we got here
 
@@ -120,7 +126,11 @@ branches, and `vitals.vercel-insights.com` is allowed in the `connect-src` CSP i
 `vercel.json`. So the beacon fires from both deployments.
 
 But **Web Analytics is not enabled on the Vercel project** — the API returns
-`404 Web Analytics not found`. Beacons are sent and dropped; no data is being retained for
+`404 Web Analytics not found` (re-checked 2026-11-30, same answer), and a local build logs
+*"Failed to load script from /_vercel/insights/script.js. Be sure to enable Web
+Analytics"*. The owner reports seeing traffic from many countries; that is most likely the
+project's **Observability / request** view, which an agent cannot read either. No visitor
+figure in this repository is measured — do not write one down as if it were. Beacons are sent and dropped; no data is being retained for
 either deployment. Enabling it is a dashboard action with no API/MCP equivalent:
 **Vercel → Project → Analytics → Enable**. It covers production and preview together;
 there is no per-deployment switch.
@@ -411,6 +421,103 @@ builds `index.html`, so the harness never ships.
 
 ---
 
+## 1h. A crash is no longer a blank page (both branches, 2026-12-01)
+
+`AppErrorBoundary` wraps the app in `src/App.tsx`. A render error used to unmount the whole
+tree and leave an empty document — indistinguishable, from outside, from a broken deploy,
+and the leading explanation for why the rollback's symptom was never captured. The crash
+screen says what state the drive is in, offers a reload, and puts the error, build and
+browser in a box that can be copied from a phone, with a link to the bug template.
+
+Three decisions worth keeping:
+
+- **The reassurance is a prop, not a constant.** `main` passes *"Your drive is fine. This
+  app only reads it"* because that is true of the viewer. The editor can write, so
+  `for-later` says something different and equally true: nothing is being written now,
+  and a save that was interrupted is covered by the backup every save takes first. No
+  prop, no claim — pinned by a test.
+- **`<Analytics />` has its own boundary with `fallback={null}`.** Page-view counting must
+  never be able to take the app down.
+- **A boundary cannot catch what happens before React mounts.** A module that throws at
+  import (`react-resizable-panels` calling `matchMedia`, a bundle that half-loads) leaves
+  `#root` empty. So `index.html` carries a static boot screen *inside* `#root` that React
+  replaces; if nothing replaces it, CSS alone reveals "taking longer than it should" and a
+  reload link after eight seconds. Verified in a real browser by blocking the entry script.
+
+The build is identified by the hashed entry-script path rather than a baked-in version,
+which would change every asset hash on every commit.
+
+## 1i. The player was silent everywhere except desktop Chrome (`main`, 2026-12-01)
+
+**The bug.** `useAudition.play()` returned early with only `setError` when there was no
+drive handle, and `PlayerBar` renders nothing without a track. So on an iPhone, or in
+Safari or Firefox — anywhere only `export.pdb` could be opened — tapping a track did
+*nothing*: no bar, no message, no sound. It was reported as working three times before
+anyone looked at it on a phone. The lesson is the one in §1g: check on the device.
+
+**The fix has three parts.**
+
+1. **Never silent.** The track is selected and the bar shown before anything can fail.
+   With no audio available the bar says *"Only the library is open, not the music. Add
+   Afterglow.aiff from your drive to hear it"* and offers **Add audio**. The error has a
+   full-width row of its own — beside the transport on a phone it wrapped to seven lines.
+2. **Loose audio** (`src/lib/audio/loose.ts`). Files picked by hand are matched to tracks
+   by the last segment of the database path, **NFC-normalised and case-folded**: macOS
+   writes decomposed names to a FAT stick, rekordbox stores them composed, and FAT ignores
+   case. Without both, an accented title never matches and nothing says why. The track
+   plays the moment its file arrives.
+3. **A folder without the File System Access API** (`src/lib/virtual-fs.ts`). Firefox and
+   desktop Safari have directory inputs. The `FileList` is wrapped in a read-only object
+   with the same interface as a real directory handle, so discovery, the compatibility
+   check, the file browser, recovery and the player all work unchanged. `create: true` is
+   refused, so "never writes to the drive" holds on this path too.
+
+**Traps.**
+
+- Firefox and Safari word the directory prompt as an **"upload"**. The landing screen says
+  plainly that nothing is uploaded; without that line the honest reading of the browser's
+  own dialog is that the whole stick is about to leave the machine.
+- A browser that ignores `webkitdirectory` hands back plain files with no relative paths.
+  `looksLikeDirectoryPick` detects that and routes them down the single-file path.
+- Resetting a file input empties its live `FileList`. Copy with `Array.from` first.
+- Headless Chromium under a POSIX locale cannot read a file whose name is not ASCII. That
+  cost a false alarm on the AIFF path; run browser checks with `LANG=C.UTF-8`.
+
+Verified against a synthetic stick (generated database, real WAV and AIFF, one name stored
+decomposed) in a desktop profile with the directory picker removed and in an iPhone
+profile with only `export.pdb` opened. Not yet tried on a physical iPhone.
+
+## 1j. Pointing an XML at another drive (`main`, 2026-12-01) — issue #10
+
+`src/lib/xml-relocate.ts` + `RelocateXmlDialog`, on the landing screen because it needs no
+drive and so works on any browser.
+
+- **String surgery, never a DOM round trip.** Parsing and re-serialising reorders
+  attributes and normalises quoting and line endings — it would rewrite a DJ's whole
+  library to change one drive letter. Only the bytes of a matching `Location` prefix change.
+- **Read with `FileReader` + `TextDecoder({fatal: true, ignoreBOM: true})`**, not
+  `File.text()`, which drops a byte order mark and replaces invalid bytes. A file that is
+  not valid UTF-8 is refused rather than silently damaged.
+- Matching is exact except for the Windows drive letter, and a trailing slash is forced so
+  `/Volumes/USB` cannot match `/Volumes/USB2`. A value with malformed percent-encoding is
+  left alone and counted as unchanged.
+
+Verified in a browser by diffing the download against the original: identical apart from
+the changed prefixes, BOM and CRLF intact.
+
+## 1k. The parser dropped whole tracks over one odd number (`main`, 2026-12-01)
+
+`parseTrackRow` returned early — discarding the track from the library and every playlist —
+when tempo exceeded 500 BPM, duration exceeded ten hours, or **bitrate exceeded 10,000
+kbps**. A 32-bit 192 kHz WAV is 12,288 kbps, so genuine hi-res files vanished without a
+word. Found by accident, when a test fixture with a bad tempo loaded one track short.
+
+Now the implausible field is blanked and the track kept. This is the §2 rule — degrade,
+do not throw — applied to a place nobody had looked. `for-later` uses a different parser
+and needs the same audit.
+
+---
+
 ## 2. The rollback: ranked suspects
 
 Nobody captured the error, so this is analysis, not diagnosis. Ranked by how well each
@@ -648,7 +755,10 @@ blocked structurally, not by permissions. See `memory.md` §7 for the proof.
 
 **Ordinary work, unblocked.**
 
-7. Add an error boundary; relax the page-alignment throw. (`for-later`, roadmap P0)
+7. Relax the page-alignment throw. (`for-later`, roadmap P0.) The error boundary is done
+   on both branches — the next production failure of the editor will be readable.
+7a. Port the 2026-12-01 `main` work to `for-later`: player outside Chrome, XML relocation,
+   the landing-screen feedback link, and an audit of its parser for §1k.
 8. Wire OneLibrary into the app — the library layer is done and tested, but the load and
    commit paths still only look for `export.pdb` (roadmap P7).
 
