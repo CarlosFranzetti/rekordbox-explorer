@@ -168,6 +168,14 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
             >
               {copied ? 'Copied' : 'Copy error details'}
             </button>
+            <a
+              href="https://github.com/CarlosFranzetti/rekordbox-explorer/issues/new?template=bug_report.yml"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="block text-center text-xs text-primary underline-offset-2 hover:underline"
+            >
+              Report it on GitHub — paste the details there
+            </a>
           </div>
         </div>
       </div>

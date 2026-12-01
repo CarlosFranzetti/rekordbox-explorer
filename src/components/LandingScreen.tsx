@@ -311,6 +311,19 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
 
           {(status.type === 'idle' || status.type === 'error' || status.type === 'invalid') && <RelocateXmlDialog />}
 
+          {/* The people using this are the test team. Ask them, where they are. */}
+          <p className="text-center text-xs text-muted-foreground">
+            This is a beta, and it gets better from what you tell us.{' '}
+            <a
+              href="https://github.com/CarlosFranzetti/rekordbox-explorer/issues/new/choose"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-primary underline-offset-2 hover:underline"
+            >
+              Report a problem or ask for a feature
+            </a>
+          </p>
+
           <DonateSection />
         </CardContent>
       </Card>

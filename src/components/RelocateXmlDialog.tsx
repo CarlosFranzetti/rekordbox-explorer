@@ -215,7 +215,9 @@ export function RelocateXmlDialog() {
                   {result.changed.toLocaleString()} track{result.changed === 1 ? '' : 's'} now point
                   {result.changed === 1 ? 's' : ''} at the new location.
                   {result.unchanged > 0 &&
-                    ` ${result.unchanged.toLocaleString()} did not start with that path and were left exactly as they were.`}
+                    ` ${result.unchanged.toLocaleString()} did not start with that path and ${
+                      result.unchanged === 1 ? 'was left exactly as it was' : 'were left exactly as they were'
+                    }.`}
                 </p>
                 <Button className="w-full gap-2" onClick={download}>
                   <Download className="h-4 w-4" />
