@@ -15,7 +15,7 @@ Two branches, and **which one you are on changes everything**:
 | Branch | Contents | Deployed |
 |---|---|---|
 | **`main`** (this one) | The stable **viewer**. `src/lib/rekordbox-parser.ts` + components. | ✅ Yes |
-| **`for-later`** | The **editor** release: `lib/pdb/`, `lib/usb/`, `lib/export/`, playlist editor, backups, device registry, recovery, the audition player, 264 tests. | ⏸️ Rolled back |
+| **`for-later`** | The **editor** release: `lib/pdb/`, `lib/usb/`, `lib/export/`, playlist editor, backups, device registry, recovery, the audition player, 276 tests. | ⏸️ Rolled back |
 
 The editor was deployed and rolled back after production issues that were never
 diagnosed. Do not re-land it without working through P0 in `roadmap.md`.
@@ -157,8 +157,9 @@ which drops the byte order mark.
 
 ## Crash handling
 
-`AppErrorBoundary` takes its reassurance as a prop. `main` may say the drive is untouched;
-**`for-later` may not** — the editor writes. Errors before React mounts are covered by the
+`AppErrorBoundary` is on both branches and takes its reassurance as a prop. `main` may say
+the drive is untouched; **`for-later` may not** — the editor writes, so it says what
+protects an interrupted save instead. Errors before React mounts are covered by the
 static boot screen inside `#root` in `index.html`; do not move it out of `#root`, React
 replacing it is the whole mechanism.
 

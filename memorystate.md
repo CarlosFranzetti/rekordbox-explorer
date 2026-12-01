@@ -21,13 +21,14 @@ when something here looks arbitrary and you want to know why.
 | **`for-later`** | The full playlist-**editor** release, parked and unmerged, kept in step with every `main` feature above |
 | **PR #9** | Merged, then rolled back. History intact. |
 
-Both branches build clean and pass their suites — `main` 180 tests, `for-later` 264.
+Both branches build clean and pass their suites — `main` 180 tests, `for-later` 276.
 Everything added since the rollback is now live.
 
-**`main` is ahead of `for-later` as of 2026-12-01.** Five things landed on `main` only and
-are *not yet ported*: the crash screen and boot screen (§1h), the player working outside
-Chrome (§1i), the XML relocation tool (§1j), the parser no longer dropping tracks over one
-implausible field (§1k), and the in-app feedback links. Porting them is roadmap P2.
+**`main` is ahead of `for-later` as of 2026-12-01.** The crash screen and boot screen
+(§1h) are on both. Four things landed on `main` only and are *not yet ported*: the player
+working outside Chrome (§1i), the XML relocation tool (§1j), the parser no longer dropping
+tracks over one implausible field (§1k), and the landing-screen feedback link. Porting
+them is roadmap P2.
 
 ### How we got here
 
@@ -420,7 +421,7 @@ builds `index.html`, so the harness never ships.
 
 ---
 
-## 1h. A crash is no longer a blank page (`main`, 2026-12-01)
+## 1h. A crash is no longer a blank page (both branches, 2026-12-01)
 
 `AppErrorBoundary` wraps the app in `src/App.tsx`. A render error used to unmount the whole
 tree and leave an empty document — indistinguishable, from outside, from a broken deploy,
@@ -432,7 +433,9 @@ Three decisions worth keeping:
 
 - **The reassurance is a prop, not a constant.** `main` passes *"Your drive is fine. This
   app only reads it"* because that is true of the viewer. The editor can write, so
-  `for-later` must not reuse that sentence. No prop, no claim — pinned by a test.
+  `for-later` says something different and equally true: nothing is being written now,
+  and a save that was interrupted is covered by the backup every save takes first. No
+  prop, no claim — pinned by a test.
 - **`<Analytics />` has its own boundary with `fallback={null}`.** Page-view counting must
   never be able to take the app down.
 - **A boundary cannot catch what happens before React mounts.** A module that throws at
@@ -752,10 +755,10 @@ blocked structurally, not by permissions. See `memory.md` §7 for the proof.
 
 **Ordinary work, unblocked.**
 
-7. Port the error boundary from `main`; relax the page-alignment throw. (`for-later`,
-   roadmap P0)
+7. Relax the page-alignment throw. (`for-later`, roadmap P0.) The error boundary is done
+   on both branches — the next production failure of the editor will be readable.
 7a. Port the 2026-12-01 `main` work to `for-later`: player outside Chrome, XML relocation,
-   feedback links, and an audit of its parser for §1k.
+   the landing-screen feedback link, and an audit of its parser for §1k.
 8. Wire OneLibrary into the app — the library layer is done and tested, but the load and
    commit paths still only look for `export.pdb` (roadmap P7).
 

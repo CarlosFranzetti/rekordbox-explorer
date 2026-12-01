@@ -28,11 +28,11 @@ Nothing re-lands until these are done.
 
 - [ ] **Capture the actual production error.** Console output or a repro. Everything below
       item 2 is educated guessing without it. → *needs the user*
-- [ ] **Add a React error boundary** around the app. **Done on `main` 2026-12-01**
+- [x] **Add a React error boundary** around the app. Done on both branches 2026-12-01
       (`AppErrorBoundary`, plus a static boot screen in `index.html` for failures before
-      React mounts). **Still to port to `for-later`** — and there the `reassurance` prop
-      must *not* say the drive is untouched, because the editor can write.
-      `src/App.tsx` → `for-later`
+      React mounts). On `for-later` the `reassurance` prop does *not* say the drive is
+      untouched, because the editor can write; it says what protects an interrupted save.
+      This is what makes the first item above obtainable: a crash now shows its error.
 - [ ] **Relax `readFileHeader`'s page-alignment throw** to a warning. It currently rejects
       any `export.pdb` whose size isn't an exact multiple of the page size; the old parser
       never required that. `src/lib/pdb/structure.ts` → `for-later`
@@ -65,7 +65,7 @@ Nothing re-lands until these are done.
 | Item | Branch |
 |---|---|
 | GitHub repo topics (`docs/TOPICS.md` has the command) | *repo setting* |
-| **Port the 2026-12-01 `main` work to `for-later`**: crash + boot screens, player outside Chrome (`virtual-fs.ts`, `audio/loose.ts`), XML relocation, feedback links, issue templates are shared. `memorystate.md` §1h–1k. | `for-later` |
+| **Port the 2026-12-01 `main` work to `for-later`**: player outside Chrome (`virtual-fs.ts`, `audio/loose.ts`), XML relocation, the landing-screen feedback link. Crash + boot screens and the issue templates are already on both. `memorystate.md` §1h–1k. | `for-later` |
 | ~~**Player silent outside desktop Chrome**~~ — fixed on `main` 2026-12-01. A tap on a phone did nothing at all. The bar now always appears and says why; audio can be added by hand; Firefox and Safari can open a whole drive. | done on `main` |
 | ~~**Tracks dropped over one implausible field**~~ — fixed on `main` 2026-12-01. Bitrate over 10,000 kbps removed real 32-bit/192 kHz files from the library. The field is blanked, the track kept. **Audit `for-later`'s parser for the same.** | `for-later` |
 | ~~**Re-root track locations in a rekordbox XML**~~ (issue #10) — done on `main` 2026-12-01. | done on `main` |

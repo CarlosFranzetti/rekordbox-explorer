@@ -151,7 +151,7 @@ is reported by name, with the note that the track still plays on a CDJ.
 
 ## 7. Testing
 
-`npm test` — 264 tests on `for-later`, 180 on `main`. No network, no real filesystem.
+`npm test` — 276 tests on `for-later`, 180 on `main`. No network, no real filesystem.
 
 Two fixtures do the heavy lifting:
 
