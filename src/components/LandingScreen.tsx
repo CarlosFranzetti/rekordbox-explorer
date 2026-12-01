@@ -5,6 +5,7 @@ import type { USBStatus, DriveReport } from '@/types/rekordbox';
 import { isFileSystemAccessSupported } from '@/hooks/useRekordbox';
 import { DonateSection } from '@/components/DonateSection';
 import { isDirectoryInputSupported } from '@/lib/virtual-fs';
+import { RelocateXmlDialog } from '@/components/RelocateXmlDialog';
 
 interface LandingScreenProps {
   status: USBStatus;
@@ -307,6 +308,8 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
           <p className="text-center text-xs text-muted-foreground">
             Looks for <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">PIONEER/rekordbox/export.pdb</code>
           </p>
+
+          {(status.type === 'idle' || status.type === 'error' || status.type === 'invalid') && <RelocateXmlDialog />}
 
           <DonateSection />
         </CardContent>
