@@ -4,6 +4,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import type { USBStatus, DriveReport } from '@/types/rekordbox';
 import { isFileSystemAccessSupported } from '@/hooks/useRekordbox';
 import { DonateSection } from '@/components/DonateSection';
+import { isDirectoryInputSupported } from '@/lib/virtual-fs';
 
 interface LandingScreenProps {
   status: USBStatus;
@@ -13,6 +14,8 @@ interface LandingScreenProps {
   onSelectFile?: () => void;
   fileInputRef?: React.RefObject<HTMLInputElement>;
   onFileInput?: (event: React.ChangeEvent<HTMLInputElement>) => void;
+  folderInputRef?: React.RefObject<HTMLInputElement>;
+  onFolderInput?: (event: React.ChangeEvent<HTMLInputElement>) => void;
 }
 
 function PlayerRow({ ok, label, detail }: { ok: boolean; label: string; detail: string }) {
@@ -105,8 +108,10 @@ export function CompatibilityInfo({ drive }: { drive: DriveReport }) {
   );
 }
 
-export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onSelectFile, fileInputRef, onFileInput }: LandingScreenProps) {
+export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onSelectFile, fileInputRef, onFileInput, folderInputRef, onFolderInput }: LandingScreenProps) {
   const supportsFileSystemAccess = isFileSystemAccessSupported();
+  // Firefox and desktop Safari: no directory picker, but a directory input.
+  const supportsFolderInput = !supportsFileSystemAccess && isDirectoryInputSupported() && !!folderInputRef;
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background p-4">
@@ -120,6 +125,17 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
           // sniffs the actual bytes as well.
           accept=".pdb,application/octet-stream"
           onChange={onFileInput}
+          className="hidden"
+        />
+      )}
+      {folderInputRef && onFolderInput && (
+        <input
+          ref={folderInputRef}
+          type="file"
+          multiple
+          // Not in React's typings, and it must be the attribute, not a prop.
+          {...({ webkitdirectory: '' } as Record<string, string>)}
+          onChange={onFolderInput}
           className="hidden"
         />
       )}
@@ -149,13 +165,39 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
             </Button>
           )}
 
-          {status.type === 'idle' && !supportsFileSystemAccess && onSelectFile && (
+          {status.type === 'idle' && supportsFolderInput && (
+            <div className="space-y-3">
+              <Button
+                onClick={onSelectFolder}
+                className="w-full gap-2 bg-primary text-primary-foreground hover:bg-primary/90"
+                size="lg"
+              >
+                <Usb className="h-5 w-5" />
+                Select USB or Folder
+              </Button>
+              {/* Firefox and Safari word this as an upload. It is not one, and
+                  a DJ about to hand over a whole stick deserves to know that. */}
+              <p className="text-xs text-muted-foreground">
+                Your browser may ask whether to &ldquo;upload&rdquo; the folder. Nothing is
+                uploaded &mdash; that is its word for letting this page read the files, and they
+                never leave your device.
+              </p>
+              {onSelectFile && (
+                <Button onClick={onSelectFile} variant="outline" className="w-full gap-2">
+                  <FileUp className="h-4 w-4" />
+                  Or pick just export.pdb
+                </Button>
+              )}
+            </div>
+          )}
+
+          {status.type === 'idle' && !supportsFileSystemAccess && !supportsFolderInput && onSelectFile && (
             <div className="space-y-3">
               <div className="flex items-start gap-3 rounded-lg border border-warning/30 bg-warning/10 p-3">
                 <AlertCircle className="mt-0.5 h-5 w-5 flex-shrink-0 text-warning" />
                 <div className="text-sm text-muted-foreground">
-                  <p className="mb-1">Your browser doesn't support folder selection.</p>
-                  <p>Navigate to your USB in the Files app, find <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">PIONEER/rekordbox/</code> and select <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">export.pdb</code></p>
+                  <p className="mb-1">This browser cannot open a whole folder, so pick the library file on its own.</p>
+                  <p>In the Files app, open your USB, go to <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">PIONEER/rekordbox/</code> and choose <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">export.pdb</code>. You can add the music afterwards to listen to it.</p>
                 </div>
               </div>
               <Button 

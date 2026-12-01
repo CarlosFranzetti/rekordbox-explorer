@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { FileDown } from 'lucide-react';
 import { PlaylistSidebar } from './PlaylistSidebar';
 import { TrackTable } from './TrackTable';
@@ -12,6 +12,7 @@ import { useSettings } from '@/hooks/useSettings';
 import { useToast } from '@/hooks/use-toast';
 import { exportTracksToPdf } from '@/lib/pdf-export';
 import { DriveCompatibilityBanner } from './DriveCompatibilityBanner';
+import { AUDIO_ACCEPT, type LooseAudio } from '@/lib/audio/loose';
 import type { RekordboxDatabase, Playlist, Track, ViewMode, SortColumn, SortDirection, FileEntry, LibraryPresence, DriveReport } from '@/types/rekordbox';
 
 interface LibraryViewProps {
@@ -19,6 +20,9 @@ interface LibraryViewProps {
   libraries?: LibraryPresence;
   drive?: DriveReport;
   rootHandle?: FileSystemDirectoryHandle | null;
+  /** Audio picked file by file, for browsers that cannot open the drive. */
+  looseAudio?: LooseAudio;
+  onAddAudio?: (files: File[]) => void;
   selectedPlaylist: Playlist | null;
   onSelectPlaylist: (playlist: Playlist | null) => void;
   searchQuery: string;
@@ -40,6 +44,8 @@ export function LibraryView({
   libraries,
   drive,
   rootHandle,
+  looseAudio,
+  onAddAudio,
   selectedPlaylist,
   onSelectPlaylist,
   searchQuery,
@@ -94,7 +100,8 @@ export function LibraryView({
 
   // The queue is whatever is on screen, so next/previous follow the sort and
   // filter the user is actually looking at.
-  const audition = useAudition(rootHandle ?? null, filteredTracks);
+  const audition = useAudition(rootHandle ?? null, filteredTracks, looseAudio);
+  const audioInputRef = useRef<HTMLInputElement>(null);
 
   return (
     <div className="h-screen bg-background">
@@ -177,8 +184,25 @@ export function LibraryView({
         </ResizablePanel>
       </ResizablePanelGroup>
 
+      {onAddAudio && (
+        <input
+          ref={audioInputRef}
+          type="file"
+          multiple
+          accept={AUDIO_ACCEPT}
+          className="hidden"
+          onChange={(e) => {
+            // Copy before clearing: resetting the input empties the live list.
+            const picked = Array.from(e.target.files ?? []);
+            e.target.value = '';
+            if (picked.length > 0) onAddAudio(picked);
+          }}
+        />
+      )}
+
       <PlayerBar
         {...audition}
+        onAddAudio={onAddAudio ? () => audioInputRef.current?.click() : undefined}
         onToggle={() => void audition.toggle()}
         onSeek={audition.seek}
         onNext={audition.next}

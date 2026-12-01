@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { decodeAiff, isAiff, type DecodedAudio } from '@/lib/audio/aiff';
 import { decodeWav, isWav } from '@/lib/audio/wav';
 import { formatFor, unsupportedMessage } from '@/lib/audio/formats';
+import { findLoose, looseKey, type LooseAudio } from '@/lib/audio/loose';
 import type { Track } from '@/types/rekordbox';
 
 /**
@@ -33,6 +34,11 @@ export interface AuditionState {
   /** Seconds total, 0 until known. */
   duration: number;
   error: string | null;
+  /**
+   * The track could not be played because its audio was never handed to the
+   * app — only the database was opened. The bar offers to fix that.
+   */
+  needsAudio: boolean;
   hasPrevious: boolean;
   hasNext: boolean;
 }
@@ -60,13 +66,18 @@ async function fileAtPath(
   }
 }
 
-export function useAudition(root: FileSystemDirectoryHandle | null, queue: Track[]) {
+export function useAudition(
+  root: FileSystemDirectoryHandle | null,
+  queue: Track[],
+  loose?: LooseAudio
+) {
   const [track, setTrack] = useState<Track | null>(null);
   const [playing, setPlaying] = useState(false);
   const [loading, setLoading] = useState(false);
   const [position, setPosition] = useState(0);
   const [duration, setDuration] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [needsAudio, setNeedsAudio] = useState(false);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const objectUrlRef = useRef<string | null>(null);
@@ -155,24 +166,33 @@ export function useAudition(root: FileSystemDirectoryHandle | null, queue: Track
 
   const play = useCallback(
     async (next: Track) => {
-      if (!root) {
-        setError('Open the USB drive before auditioning tracks.');
-        return;
-      }
       teardown();
       setTrack(next);
       setError(null);
+      setNeedsAudio(false);
       setLoading(true);
       setPosition(0);
       setDuration(next.duration || 0);
 
       try {
-        const file = await fileAtPath(root, next.filePath);
+        // The drive first, then anything picked by hand. With neither there is
+        // still a track selected and a bar on screen saying why it is silent —
+        // returning early here used to make a tap on a phone do nothing at all.
+        const file =
+          (root ? await fileAtPath(root, next.filePath) : null) ?? findLoose(loose, next.filePath);
         if (!file) {
-          setError(
-            `That file is not on this drive — the library lists it at ${next.filePath}, ` +
-              'but nothing is there. The database and the audio have gone out of sync.'
-          );
+          if (root) {
+            setError(
+              `That file is not on this drive — the library lists it at ${next.filePath}, ` +
+                'but nothing is there. The database and the audio have gone out of sync.'
+            );
+          } else {
+            setNeedsAudio(true);
+            setError(
+              `Only the library was opened, not the music. Add ${looseKey(next.filePath) || 'this track'} ` +
+                'from the drive to hear it.'
+            );
+          }
           setLoading(false);
           setPlaying(false);
           return;
@@ -280,8 +300,14 @@ export function useAudition(root: FileSystemDirectoryHandle | null, queue: Track
         setLoading(false);
       }
     },
-    [root, teardown, startBufferAt]
+    [root, loose, teardown, startBufferAt]
   );
+
+  // The moment the missing file is handed over, play it — the person already
+  // asked for this track once and should not have to ask again.
+  useEffect(() => {
+    if (needsAudio && track && findLoose(loose, track.filePath)) void play(track);
+  }, [loose, needsAudio, track, play]);
 
   const toggle = useCallback(async () => {
     if (!track) return;
@@ -340,6 +366,7 @@ export function useAudition(root: FileSystemDirectoryHandle | null, queue: Track
     setPosition(0);
     setDuration(0);
     setError(null);
+    setNeedsAudio(false);
   }, [teardown]);
 
   const state: AuditionState = {
@@ -349,6 +376,7 @@ export function useAudition(root: FileSystemDirectoryHandle | null, queue: Track
     position,
     duration,
     error,
+    needsAudio,
     hasPrevious: index > 0,
     hasNext: index >= 0 && index < queue.length - 1,
   };

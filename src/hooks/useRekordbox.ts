@@ -11,6 +11,8 @@ import { useToast } from '@/hooks/use-toast';
 import { identifyFile } from '@/lib/file-sniff';
 import { checkDrive, describeCompatibility, comparePlaylists } from '@/lib/library-check';
 import { readOneLibraryFromDrive } from '@/lib/onelibrary/load';
+import { createVirtualRoot, isDirectoryInputSupported, looksLikeDirectoryPick } from '@/lib/virtual-fs';
+import { addLooseFiles, type LooseAudio } from '@/lib/audio/loose';
 
 // Check if File System Access API is supported
 export function isFileSystemAccessSupported(): boolean {
@@ -19,6 +21,9 @@ export function isFileSystemAccessSupported(): boolean {
 
 export function useRekordbox() {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
+  // Audio handed over file by file, where no folder can be opened (iPhone).
+  const [looseAudio, setLooseAudio] = useState<LooseAudio>(() => new Map());
   const [status, setStatus] = useState<USBStatus>({ type: 'idle' });
   const [rootHandle, setRootHandle] = useState<FileSystemDirectoryHandle | null>(null);
   const [currentDirectory, setCurrentDirectory] = useState<FileSystemDirectoryHandle | null>(null);
@@ -30,20 +35,14 @@ export function useRekordbox() {
   const [sortDirection, setSortDirection] = useState<SortDirection>('asc');
   const { toast } = useToast();
 
-  const selectFolder = useCallback(async () => {
+  // Everything after "which folder?" is the same whether the folder came from
+  // the File System Access picker or from a directory input, so the picker is
+  // passed in. Both hand back something with the same read-only interface.
+  const openFolder = useCallback(async (pick: () => Promise<FileSystemDirectoryHandle>) => {
     try {
-      // Check for File System Access API support
-      if (!('showDirectoryPicker' in window)) {
-        setStatus({
-          type: 'error',
-          message: 'Your browser does not support the File System Access API. Please use Chrome, Edge, or Opera.'
-        });
-        return;
-      }
-
       setStatus({ type: 'loading' });
-      
-      const handle = await window.showDirectoryPicker({ mode: 'read' });
+
+      const handle = await pick();
       setRootHandle(handle);
       setCurrentDirectory(handle);
       setDirectoryPath([handle.name]);
@@ -222,11 +221,30 @@ export function useRekordbox() {
     }
   }, [toast]);
 
-  const handleFileInput = useCallback(async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const files = event.target.files;
-    if (!files || files.length === 0) return;
+  const selectFolder = useCallback(async () => {
+    if ('showDirectoryPicker' in window) {
+      await openFolder(() => window.showDirectoryPicker({ mode: 'read' }));
+      return;
+    }
+    // Firefox and desktop Safari have no directory picker, but they do have
+    // directory inputs, which is enough to read a whole stick.
+    if (isDirectoryInputSupported() && folderInputRef.current) {
+      folderInputRef.current.click();
+      return;
+    }
+    setStatus({
+      type: 'error',
+      message:
+        'This browser cannot open a folder. Pick the export.pdb file on its own instead — it is in PIONEER/rekordbox on the drive.',
+    });
+  }, [openFolder]);
 
-    const fileArray = Array.from(files);
+  const addAudioFiles = useCallback((files: ArrayLike<File>) => {
+    setLooseAudio((current) => addLooseFiles(current, files));
+  }, []);
+
+  const loadFromFiles = useCallback(async (fileArray: File[]) => {
+    if (fileArray.length === 0) return;
     const norm = (name: string) => name.toLowerCase();
 
     // On small screens (iOS/mobile), keep parsing lightweight.
@@ -297,6 +315,11 @@ export function useRekordbox() {
         };
       }
 
+      // Anything else picked alongside the database is taken to be audio, so
+      // "select everything in the folder" on a phone gives a working player.
+      const others = fileArray.filter((f) => f !== exportFile && f !== exportExtFile && f !== primaryFile);
+      if (others.length > 0) addAudioFiles(others);
+
       setStatus({ 
         type: 'valid', 
         database: mergedDb,
@@ -323,12 +346,27 @@ export function useRekordbox() {
         message: `Failed to parse Rekordbox database: ${errorMessage}`,
       });
     }
+  }, [toast, addAudioFiles]);
 
-    // Reset file input
-    if (event.target) {
-      event.target.value = '';
+  const handleFileInput = useCallback(async (event: React.ChangeEvent<HTMLInputElement>) => {
+    // Copy before clearing: resetting the input empties the live FileList.
+    const picked = Array.from(event.target.files ?? []);
+    event.target.value = '';
+    await loadFromFiles(picked);
+  }, [loadFromFiles]);
+
+  const handleFolderInput = useCallback(async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const picked = Array.from(event.target.files ?? []);
+    event.target.value = '';
+    if (picked.length === 0) return;
+    // A browser that ignores `webkitdirectory` answers with plain files. Those
+    // carry no folder structure, so they go down the single-file route.
+    if (!looksLikeDirectoryPick(picked)) {
+      await loadFromFiles(picked);
+      return;
     }
-  }, [toast]);
+    await openFolder(async () => createVirtualRoot(picked));
+  }, [loadFromFiles, openFolder]);
 
   const triggerFileInput = useCallback(() => {
     fileInputRef.current?.click();
@@ -439,6 +477,7 @@ export function useRekordbox() {
     setFileEntries([]);
     setSelectedPlaylist(null);
     setSearchQuery('');
+    setLooseAudio(new Map());
   }, []);
 
   const getFilteredTracks = useCallback((): Track[] => {
@@ -537,6 +576,10 @@ export function useRekordbox() {
     handleSort,
     fileInputRef,
     handleFileInput,
-    triggerFileInput
+    triggerFileInput,
+    folderInputRef,
+    handleFolderInput,
+    looseAudio,
+    addAudioFiles
   };
 }

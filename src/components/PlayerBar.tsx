@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Play, Pause, SkipBack, SkipForward, X, Loader2 } from 'lucide-react';
+import { Play, Pause, SkipBack, SkipForward, X, Loader2, FilePlus2 } from 'lucide-react';
 import type { AuditionState } from '@/hooks/useAudition';
 
 /**
@@ -35,6 +35,8 @@ interface PlayerBarProps extends AuditionState {
   onNext: () => void;
   onPrevious: () => void;
   onClose: () => void;
+  /** Offered when the track's audio was never given to the app. */
+  onAddAudio?: () => void;
 }
 
 export function PlayerBar({
@@ -44,6 +46,7 @@ export function PlayerBar({
   position,
   duration,
   error,
+  needsAudio,
   hasPrevious,
   hasNext,
   onToggle,
@@ -51,6 +54,7 @@ export function PlayerBar({
   onNext,
   onPrevious,
   onClose,
+  onAddAudio,
 }: PlayerBarProps) {
   const barRef = useRef<HTMLDivElement>(null);
   // While dragging, the thumb follows the finger and the playhead does not move
@@ -145,14 +149,28 @@ export function PlayerBar({
 
         <div className="mx-2 min-w-0 flex-1">
           <p className="truncate text-xs font-medium leading-tight text-foreground">{track.title}</p>
+          {/* An error wraps rather than truncates: half a sentence about why
+              there is no sound is worse than none, and the bar is measured, so
+              the table makes room for the extra lines. */}
           <p
-            className={`truncate text-[0.625rem] leading-tight ${
-              error ? 'text-destructive' : 'text-muted-foreground'
+            role={error ? 'alert' : undefined}
+            className={`text-[0.625rem] leading-tight ${
+              error ? 'whitespace-normal break-words text-destructive' : 'truncate text-muted-foreground'
             }`}
           >
             {error ?? subtitle}
           </p>
         </div>
+
+        {needsAudio && onAddAudio && (
+          <button
+            onClick={onAddAudio}
+            className="flex h-9 shrink-0 items-center gap-1.5 rounded-md border border-primary/70 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+          >
+            <FilePlus2 className="h-4 w-4" />
+            Add audio
+          </button>
+        )}
 
         <button onClick={onClose} aria-label="Close player" className={control}>
           <X className="h-4 w-4" />

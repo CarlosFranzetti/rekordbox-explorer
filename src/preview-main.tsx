@@ -95,6 +95,7 @@ function Preview() {
         position={position}
         duration={track.duration}
         error={null}
+        needsAudio={false}
         hasPrevious={index > 0}
         hasNext={index < tracks.length - 1}
         onToggle={() => setPlaying((p) => !p)}

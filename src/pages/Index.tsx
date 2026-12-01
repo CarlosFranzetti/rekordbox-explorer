@@ -24,6 +24,10 @@ const Index = () => {
     fileInputRef,
     handleFileInput,
     triggerFileInput,
+    folderInputRef,
+    handleFolderInput,
+    looseAudio,
+    addAudioFiles,
     rootHandle
   } = useRekordbox();
 
@@ -35,6 +39,8 @@ const Index = () => {
         libraries={status.libraries}
         drive={status.drive}
         rootHandle={rootHandle}
+        looseAudio={looseAudio}
+        onAddAudio={addAudioFiles}
         selectedPlaylist={selectedPlaylist}
         onSelectPlaylist={setSelectedPlaylist}
         searchQuery={searchQuery}
@@ -63,6 +69,8 @@ const Index = () => {
       onSelectFile={triggerFileInput}
       fileInputRef={fileInputRef}
       onFileInput={handleFileInput}
+      folderInputRef={folderInputRef}
+      onFolderInput={handleFolderInput}
     />
   );
 };
