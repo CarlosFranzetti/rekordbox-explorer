@@ -29,7 +29,7 @@ const track: Track = {
 
 type Audition = ReturnType<typeof useAudition>;
 
-function Harness({ loose, expose, onAddAudio }: { loose?: LooseAudio; expose: (a: Audition) => void; onAddAudio?: () => void }) {
+function Harness({ loose, expose, onAddAudio, onConnectFolder }: { loose?: LooseAudio; expose: (a: Audition) => void; onAddAudio?: () => void; onConnectFolder?: () => void }) {
   const audition = useAudition(null, [track], loose);
   expose(audition);
   return (
@@ -41,6 +41,7 @@ function Harness({ loose, expose, onAddAudio }: { loose?: LooseAudio; expose: (a
       onPrevious={audition.previous}
       onClose={audition.stop}
       onAddAudio={onAddAudio}
+      onConnectFolder={onConnectFolder}
     />
   );
 }
@@ -84,6 +85,19 @@ describe('playing a track when only the library was opened', () => {
     const add = Array.from(container.querySelectorAll('button')).find((b) => b.textContent === 'Add audio')!;
     act(() => add.click());
     expect(onAddAudio).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers one folder connection instead of individual file picks when supported', async () => {
+    let audition!: Audition;
+    const connect = vi.fn();
+    const add = vi.fn();
+    const { container } = render(<Harness expose={(a) => (audition = a)} onConnectFolder={connect} onAddAudio={add} />);
+    await act(async () => { await audition.play(track); });
+    const button = Array.from(container.querySelectorAll('button')).find((b) => b.textContent === 'Connect music folder')!;
+    act(() => button.click());
+    expect(connect).toHaveBeenCalledOnce();
+    expect(add).not.toHaveBeenCalled();
+    expect(container.textContent).not.toContain('Add audio');
   });
 
   it('does not let the message be cut off mid-sentence', async () => {

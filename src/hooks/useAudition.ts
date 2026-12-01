@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { decodeAiff, isAiff, type DecodedAudio } from '@/lib/audio/aiff';
 import { decodeWav, isWav } from '@/lib/audio/wav';
 import { formatFor, unsupportedMessage } from '@/lib/audio/formats';
+import { fileAtPath } from '@/lib/audio/file';
 import { findLoose, type LooseAudio } from '@/lib/audio/loose';
 import type { Track } from '@/types/rekordbox';
 
@@ -35,35 +36,12 @@ export interface AuditionState {
   duration: number;
   error: string | null;
   /**
-   * The track could not be played because its audio was never handed to the
-   * app — only the database was opened. The bar offers to fix that.
+   * The track audio is unavailable. Offer to connect the music folder, or
+   * pick audio files on browsers without folder access.
    */
   needsAudio: boolean;
   hasPrevious: boolean;
   hasNext: boolean;
-}
-
-/** Walk a `/Contents/Artist/Album/Track.aiff` path down from the drive root. */
-async function fileAtPath(
-  root: FileSystemDirectoryHandle,
-  filePath: string
-): Promise<File | null> {
-  const parts = filePath.split('/').filter(Boolean);
-  const name = parts.pop();
-  if (!name) return null;
-  let dir = root;
-  for (const part of parts) {
-    try {
-      dir = await dir.getDirectoryHandle(part, { create: false });
-    } catch {
-      return null;
-    }
-  }
-  try {
-    return await (await dir.getFileHandle(name, { create: false })).getFile();
-  } catch {
-    return null;
-  }
 }
 
 export function useAudition(
@@ -181,16 +159,16 @@ export function useAudition(
         const file =
           (root ? await fileAtPath(root, next.filePath) : null) ?? findLoose(loose, next.filePath);
         if (!file) {
+          setNeedsAudio(true);
           if (root) {
             setError(
               `That file is not on this drive — the library lists it at ${next.filePath}, ` +
-                'but nothing is there. The database and the audio have gone out of sync.'
+                'but nothing is there. Connect the USB drive or its Contents folder.'
             );
           } else {
-            setNeedsAudio(true);
             setError(
               `Only the library is open, not the music. Add ${next.filePath.split('/').pop() || 'this track'} ` +
-                'from your drive to hear it.'
+                'from your drive, or connect the music folder once to play all its tracks.'
             );
           }
           setLoading(false);
@@ -302,6 +280,14 @@ export function useAudition(
     },
     [root, loose, teardown, startBufferAt]
   );
+
+  // A folder connection supplies the entire library without individual picks.
+  const previousRoot = useRef(root);
+  useEffect(() => {
+    const changed = previousRoot.current !== root;
+    previousRoot.current = root;
+    if (changed && root && needsAudio && track) void play(track);
+  }, [root, needsAudio, track, play]);
 
   // The moment the missing file is handed over, play it — the person already
   // asked for this track once and should not have to ask again.

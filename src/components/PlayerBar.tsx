@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Play, Pause, SkipBack, SkipForward, X, Loader2, FilePlus2 } from 'lucide-react';
+import { Play, Pause, SkipBack, SkipForward, X, Loader2, FilePlus2, FolderOpen } from 'lucide-react';
 import type { AuditionState } from '@/hooks/useAudition';
 
 /**
@@ -37,6 +37,7 @@ interface PlayerBarProps extends AuditionState {
   onClose: () => void;
   /** Offered when the track's audio was never given to the app. */
   onAddAudio?: () => void;
+  onConnectFolder?: () => void;
 }
 
 export function PlayerBar({
@@ -55,6 +56,7 @@ export function PlayerBar({
   onPrevious,
   onClose,
   onAddAudio,
+  onConnectFolder,
 }: PlayerBarProps) {
   const barRef = useRef<HTMLDivElement>(null);
   // While dragging, the thumb follows the finger and the playhead does not move
@@ -166,13 +168,13 @@ export function PlayerBar({
           <p role="alert" className="min-w-0 flex-1 break-words text-xs leading-snug text-destructive">
             {error}
           </p>
-          {needsAudio && onAddAudio && (
+          {needsAudio && (onConnectFolder || onAddAudio) && (
             <button
-              onClick={onAddAudio}
+              onClick={onConnectFolder || onAddAudio}
               className="flex h-9 shrink-0 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90"
             >
-              <FilePlus2 className="h-4 w-4" />
-              Add audio
+              {onConnectFolder ? <FolderOpen className="h-4 w-4" /> : <FilePlus2 className="h-4 w-4" />}
+              {onConnectFolder ? 'Connect music folder' : 'Add audio'}
             </button>
           )}
         </div>

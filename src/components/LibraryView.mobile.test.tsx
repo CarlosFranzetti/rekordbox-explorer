@@ -11,6 +11,7 @@
  * reintroduce it.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { act } from 'react';
 import { LibraryView } from './LibraryView';
 import { MOBILE_BREAKPOINT } from '@/hooks/use-mobile';
 import { render, cleanup } from '@/test/render';
@@ -147,5 +148,48 @@ describe('LibraryView on a phone-sized viewport', () => {
     const table = container.querySelector('table');
     expect(table?.className).toContain('table-fixed');
     expect(table?.style.minWidth).toBeTruthy();
+  });
+});
+
+
+describe('connecting music immediately after opening the database', () => {
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+  it('prompts before playing a track and connects on the next click', async () => {
+    const picker = vi.fn().mockResolvedValue({ name: 'USB', kind: 'directory' });
+    vi.stubGlobal('showDirectoryPicker', picker);
+    const { container } = render(<LibraryView {...props} />);
+    expect(container.querySelector('[aria-label="Connect your USB for playback"]')).not.toBeNull();
+    // The native picker needs a user gesture; rendering must not invoke it.
+    expect(picker).not.toHaveBeenCalled();
+    const button = Array.from(container.querySelectorAll('button')).find((b) => b.textContent === 'Choose USB folder')!;
+    await act(async () => { button.click(); });
+    expect(picker).toHaveBeenCalledWith({ mode: 'read' });
+    expect(container.querySelector('[aria-label="Connect your USB for playback"]')).toBeNull();
+    expect(container.querySelector('table')).not.toBeNull();
+  });
+
+  it('keeps the prompt and library when folder selection is cancelled', async () => {
+    vi.stubGlobal('showDirectoryPicker', vi.fn().mockRejectedValue(new DOMException('Cancelled', 'AbortError')));
+    const { container } = render(<LibraryView {...props} />);
+    const button = Array.from(container.querySelectorAll('button')).find((b) => b.textContent === 'Choose USB folder')!;
+    await act(async () => { button.click(); });
+    expect(container.querySelector('[aria-label="Connect your USB for playback"]')).not.toBeNull();
+    expect(container.querySelector('table')).not.toBeNull();
+  });
+
+  it('does not ask again when the whole USB was already opened', () => {
+    vi.stubGlobal('showDirectoryPicker', vi.fn());
+    const { container } = render(<LibraryView {...props} rootHandle={{ name: 'USB' } as FileSystemDirectoryHandle} />);
+    expect(container.querySelector('[aria-label="Connect your USB for playback"]')).toBeNull();
+  });
+
+  it('lets people browse without connecting music', () => {
+    vi.stubGlobal('showDirectoryPicker', vi.fn());
+    const { container } = render(<LibraryView {...props} />);
+    const button = Array.from(container.querySelectorAll('button')).find((b) => b.textContent === 'Not now')!;
+    act(() => { button.click(); });
+    expect(container.querySelector('[aria-label="Connect your USB for playback"]')).toBeNull();
+    expect(container.querySelector('table')).not.toBeNull();
   });
 });

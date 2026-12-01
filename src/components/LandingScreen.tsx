@@ -155,6 +155,14 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
         </CardHeader>
         
         <CardContent className="space-y-4">
+          {status.type === 'idle' && (supportsFileSystemAccess || supportsFolderInput) && (
+            <p className="text-sm text-muted-foreground">
+              Choose your USB drive once. We automatically open
+              {' '}<code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">PIONEER/rekordbox/export.pdb</code>
+              {' '}and use the same drive for playback. No need to find the database or add songs individually.
+            </p>
+          )}
+
           {status.type === 'idle' && supportsFileSystemAccess && (
             <Button 
               onClick={onSelectFolder} 
@@ -162,7 +170,7 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
               size="lg"
             >
               <Usb className="h-5 w-5" />
-              Select USB or Folder
+              Open USB library & music
             </Button>
           )}
 
@@ -174,7 +182,7 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
                 size="lg"
               >
                 <Usb className="h-5 w-5" />
-                Select USB or Folder
+                Open USB library & music
               </Button>
               {/* Firefox and Safari word this as an upload. It is not one, and
                   a DJ about to hand over a whole stick deserves to know that. */}
@@ -186,7 +194,7 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
               {onSelectFile && (
                 <Button onClick={onSelectFile} variant="outline" className="w-full gap-2">
                   <FileUp className="h-4 w-4" />
-                  Or pick just export.pdb
+                  Browse only: open export.pdb
                 </Button>
               )}
             </div>
