@@ -1,3 +1,5 @@
+import { matchPickedTrack } from '../virtual-fs';
+
 /** An audio lookup failed within the folder the browser actually granted. */
 export class AudioFileAccessError extends Error {
   constructor(message: string) {
@@ -47,6 +49,8 @@ export async function fileAtPath(
   } catch (error) {
     const name = error instanceof Error || error instanceof DOMException ? error.name : '';
     if (name === 'NotFoundError' && !reading) {
+      const picked = matchPickedTrack(root, parts);
+      if (picked) return picked;
       throw new AudioFileAccessError(
         `Selected folder: “${root.name}”. Could not find “${step || filePath}” inside it. ` +
         'Choose the Contents folder from the same USB as this library.'

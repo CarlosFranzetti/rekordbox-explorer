@@ -29,6 +29,24 @@ describe('exported audio paths', () => {
     await expect(fileAtPath(createVirtualRoot([audio]), '/Contents/Artist/song.mp3')).rejects.toThrow('Could not find “Artist”');
   });
 
+  const name = 'Traumer - 100system (Original Mix).aiff';
+  const savedPath = `/Contents/Traumer/Elements _ Traumer/${name}`;
+
+  it('uses the selected AIFF when the picker includes an extra leading folder', async () => {
+    const audio = file(`Files/USB/Contents/Traumer/Elements _ Traumer/${name}`);
+    expect(await fileAtPath(createVirtualRoot([audio]), savedPath)).toBe(audio);
+  });
+
+  it('finds a unique artist and filename when the album directory differs', async () => {
+    const audio = file(`Contents/Traumer/Elements - Traumer/${name}`);
+    expect(await fileAtPath(createVirtualRoot([audio]), savedPath)).toBe(audio);
+  });
+
+  it('refuses ambiguous artist and filename matches', async () => {
+    const files = ['First', 'Second'].map(album => file(`Contents/Traumer/${album}/${name}`));
+    await expect(fileAtPath(createVirtualRoot(files), savedPath)).rejects.toThrow();
+  });
+
   it('distinguishes a permission failure from a missing file', async () => {
     const root = { name: 'USB', getDirectoryHandle: vi.fn().mockRejectedValue(new DOMException('Denied', 'NotAllowedError')) } as unknown as FileSystemDirectoryHandle;
     await expect(fileAtPath(root, '/Contents/Artist/song.mp3')).rejects.toThrow('Access to “USB/Contents” was denied');
