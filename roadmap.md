@@ -234,6 +234,20 @@ next/previous follow the current sort and filter.
 - [ ] Remember added audio between visits, so a phone user does not re-pick every time.
       Needs IndexedDB and a size cap; ask before building.
 
+## P10 — Playlists from a phone → study in `docs/MOBILE-PLAYLISTS.md`
+
+- [ ] **A. Build on the phone, apply on a computer.** A playlist builder that exports
+      rekordbox XML or M3U8 and writes nothing. Safe, works on every phone, and tells us
+      whether anyone wants the rest. Reuses `playlist-draft.ts` and the exporters from
+      `for-later`. → `for-later`
+- [ ] **B. Test Android Chrome** for `showDirectoryPicker` and `createWritable` on a real
+      phone with a USB-C stick. If present, the existing write path runs unchanged.
+      → *needs the user and a phone*
+- [ ] **C. Native shell** (Capacitor + one plugin exposing a picked folder through the
+      directory-handle interface). The only route to writing from an iPhone. **Not before
+      P0 is cleared and the editor has re-landed on the web** — an app-store binary takes
+      days to replace, and the last release's failure was never understood.
+
 ## P6 — Open-source hygiene → `main`
 
 The repo is already open source — public, MIT, licence detected by GitHub. Nothing to

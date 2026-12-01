@@ -177,6 +177,7 @@ report** — it is the one thing that was missing when the editor was rolled bac
 | [`memorystate.md`](memorystate.md) | Current state, decisions with reasons, landmines. **Start here.** |
 | [`memory.md`](memory.md) | The full context dump behind it — what was tried, what failed first, which beliefs were wrong. Read when something above looks arbitrary. |
 | [`roadmap.md`](roadmap.md) | What's missing, and which branch each item belongs on |
+| [`docs/MOBILE-PLAYLISTS.md`](docs/MOBILE-PLAYLISTS.md) | Making playlists from a phone: what blocks it, three routes, and when a native app is and is not worth it |
 | [`database.md`](database.md) | Which Pioneer databases we read/write and why — the case for and against each |
 | [`research_playlistHelp.md`](research_playlistHelp.md) | Full `.pdb` format reference and the corruption analysis |
 | [`prd.md`](prd.md) · [`trd.md`](trd.md) | Product scope · architecture |
