@@ -356,4 +356,208 @@ describe('deleteBackup', () => {
     await createBackup(fs.root, { reason: 'manual' });
     await expect(deleteBackup(fs.root, 'nope')).rejects.toThrow(/not found/);
   });
+
+  it('refuses a snapshot name that is really a path, and deletes nothing', async () => {
+    const fs = makeDrive();
+    await createBackup(fs.root, { reason: 'manual' });
+    const before = fs.paths();
+
+    await expect(deleteBackup(fs.root, '../PIONEER')).rejects.toThrow(/not a backup name/);
+    await expect(deleteBackup(fs.root, '..')).rejects.toThrow(/not a backup name/);
+    expect(fs.paths()).toEqual(before);
+  });
+
+  it('never touches anything outside the two vault folders', async () => {
+    const fs = makeDrive({ withExt: true });
+    fs.seed('Contents/Artist/Album/song.mp3', new Uint8Array([1, 2, 3]));
+    fs.seed('PIONEER/rekordbox/exportLibrary.db', new Uint8Array([4, 5, 6]));
+    const outside = () =>
+      fs
+        .paths()
+        .filter((p) => !p.startsWith('RBXPLORER_BACKUPS/') && !p.includes('RBXPLORER_SAFETY/'))
+        .filter((p) => p !== RECOVERY_NOTE_FILENAME)
+        .map((p) => [p, [...fs.peek(p)!]]);
+    const before = outside();
+
+    for (let i = 0; i < 6; i++) {
+      await createBackup(fs.root, { reason: 'manual', limit: 3 });
+    }
+    const first = (await listBackups(fs.root)).sets.at(-1)!;
+    await deleteBackup(fs.root, first.id);
+
+    expect(outside()).toEqual(before);
+  });
+});
+
+describe('createBackup when the drive misbehaves', () => {
+  it('removes the unfinished snapshot and says the drive is full', async () => {
+    const fs = makeDrive();
+    const live = fs.peek(DB_PATH)!;
+    // Room for the live database and a little more, not for a whole copy.
+    fs.faults.quotaBytes = live.length + 1000;
+
+    await expect(createBackup(fs.root, { reason: 'manual' })).rejects.toThrow(/drive is full/i);
+
+    // No half-written snapshot is left in either vault, and the library is untouched.
+    expect(fs.paths().filter((p) => p.includes('RBXPLORER'))).toEqual([]);
+    expect(fs.peek(DB_PATH)).toEqual(live);
+    expect((await listBackups(fs.root)).sets).toEqual([]);
+  });
+
+  it('keeps the one copy that fit when only the mirror runs out of room', async () => {
+    const fs = makeDrive();
+    const live = fs.peek(DB_PATH)!;
+    // Enough for the live file plus one copy, not two.
+    fs.faults.quotaBytes = live.length * 2 + 1500;
+
+    const result = await createBackup(fs.root, { reason: 'manual' });
+    expect(result.verifiedVaults).toEqual(['primary']);
+    expect(result.warnings.join(' ')).toMatch(/drive is full/i);
+    expect(fs.paths().some((p) => p.includes('RBXPLORER_SAFETY/') && p.endsWith('export.pdb'))).toBe(false);
+  });
+
+  it('reports an unplugged drive plainly and leaves nothing half-written', async () => {
+    const fs = makeDrive();
+    const live = fs.peek(DB_PATH)!;
+    // The stick is pulled after the first file of the first copy is written.
+    fs.faults.unplugAfterWrites = 1;
+
+    await expect(createBackup(fs.root, { reason: 'manual' })).rejects.toThrow(
+      /stopped responding.*plugged in/i
+    );
+    fs.faults.unplugged = false;
+    expect(fs.peek(DB_PATH)).toEqual(live);
+    // The unfinished folder has no backup.json, so it is not listed as a backup.
+    expect((await listBackups(fs.root)).sets).toEqual([]);
+  });
+
+  it('prune:false keeps every older snapshot', async () => {
+    const fs = makeDrive();
+    for (let i = 0; i < 6; i++) {
+      fs.seed(DB_PATH, fakeDb(i + 1));
+      await createBackup(fs.root, { reason: 'manual', limit: 3, prune: false });
+    }
+    expect((await listBackups(fs.root)).sets).toHaveLength(6);
+  });
+});
+
+describe('restoreBackup under failure', () => {
+  it('puts the previous library back when the restored file does not read back', async () => {
+    const fs = makeDrive();
+    const { set } = await createBackup(fs.root, { reason: 'manual' });
+    const current = fakeDb(50);
+    fs.seed(DB_PATH, current);
+
+    // Writes into PIONEER/rekordbox itself come back corrupted; the vaults are fine.
+    fs.faults.corruptWritesMatchingPath = /^PIONEER\/rekordbox\/export\.pdb$/;
+    await expect(restoreBackup(fs.root, set)).rejects.toThrow(/did not verify/);
+
+    // The first write was corrupt and so was the rollback write: the message has to
+    // say so rather than claim the drive is as it was.
+    fs.faults.corruptWritesMatchingPath = undefined;
+    const health = await listBackups(fs.root);
+    const safety = health.sets.find((s) => s.reason === 'pre-restore');
+    expect(safety).toBeTruthy();
+    // ...and the pre-restore snapshot still holds exactly what was on the drive.
+    expect(fs.peek(`RBXPLORER_BACKUPS/${safety!.id}/export.pdb`)).toEqual(current);
+  });
+
+  it('rolls back successfully when only the first restore write is bad', async () => {
+    const fs = makeDrive();
+    const original = fs.peek(DB_PATH)!;
+    const { set } = await createBackup(fs.root, { reason: 'manual' });
+    const current = fakeDb(50);
+    fs.seed(DB_PATH, current);
+
+    // Corrupt exactly one write to the live file, then behave.
+    let corrupted = false;
+    const real = fs.faults;
+    Object.defineProperty(real, 'corruptWritesMatchingPath', {
+      configurable: true,
+      get() {
+        if (corrupted) return undefined;
+        return {
+          test: (path: string) => {
+            if (path === DB_PATH && !corrupted) {
+              corrupted = true;
+              return true;
+            }
+            return false;
+          },
+        } as RegExp;
+      },
+    });
+
+    await expect(restoreBackup(fs.root, set)).rejects.toThrow(
+      /files that were on the drive before are back and checked/
+    );
+    expect(fs.peek(DB_PATH)).toEqual(current);
+    expect(fs.peek(DB_PATH)).not.toEqual(original);
+  });
+
+  it('cancels, touching nothing, when the current library cannot be saved first', async () => {
+    const fs = makeDrive();
+    const { set } = await createBackup(fs.root, { reason: 'manual' });
+    const current = fakeDb(50);
+    fs.seed(DB_PATH, current);
+    fs.faults.failWritesMatching = /backup\.json$/;
+
+    await expect(restoreBackup(fs.root, set)).rejects.toThrow(
+      /cancelled before anything was changed/i
+    );
+    expect(fs.peek(DB_PATH)).toEqual(current);
+  });
+
+  it('refuses a damaged backup and leaves a good library alone', async () => {
+    const fs = makeDrive({ withExt: true });
+    const { set } = await createBackup(fs.root, { reason: 'manual' });
+    const live = fakeDb(7);
+    fs.seed(DB_PATH, live);
+    // exportExt.pdb is damaged in BOTH copies; export.pdb is fine.
+    fs.seed(`RBXPLORER_BACKUPS/${set.id}/exportExt.pdb`, new Uint8Array([0]));
+    fs.seed(`PIONEER/rekordbox/RBXPLORER_SAFETY/${set.id}/exportExt.pdb`, new Uint8Array([0]));
+    const liveExt = fs.peek(EXT_PATH)!;
+
+    await expect(restoreBackup(fs.root, set)).rejects.toThrow(/fails its checksum/);
+    expect(fs.peek(DB_PATH)).toEqual(live);
+    expect(fs.peek(EXT_PATH)).toEqual(liveExt);
+    // Nothing was snapshotted either: the check came first.
+    expect((await listBackups(fs.root)).sets).toHaveLength(1);
+  });
+
+  it('refuses a manifest that names a file that is not a database', async () => {
+    const fs = makeDrive();
+    const { set } = await createBackup(fs.root, { reason: 'manual' });
+    fs.seed('PIONEER/rekordbox/exportLibrary.db', new Uint8Array([9]));
+    const forged = { ...set, files: [{ name: 'exportLibrary.db', size: 1, sha256: 'x' }] };
+    await expect(restoreBackup(fs.root, forged)).rejects.toThrow(/not a rekordbox database file/);
+    expect(fs.peek('PIONEER/rekordbox/exportLibrary.db')).toEqual(new Uint8Array([9]));
+  });
+
+  it('keeps the backup being restored and the pre-restore snapshot when rotating', async () => {
+    const fs = makeDrive();
+    const ids: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      fs.seed(DB_PATH, fakeDb(i + 1));
+      ids.push((await createBackup(fs.root, { reason: 'manual', limit: 20 })).set.id);
+    }
+    // Restore the OLDEST with a tight limit: it must survive the rotation.
+    const oldest = (await listBackups(fs.root)).sets.find((s) => s.id === ids[0])!;
+    const result = await restoreBackup(fs.root, oldest, { limit: 3 });
+    const remaining = (await listBackups(fs.root)).sets.map((s) => s.id);
+    expect(remaining).toContain(oldest.id);
+    expect(remaining).toContain(result.safetySnapshotId);
+  });
+
+  it('works when the drive has no library at all (nothing to snapshot)', async () => {
+    const fs = makeDrive();
+    const original = fs.peek(DB_PATH)!;
+    const { set } = await createBackup(fs.root, { reason: 'manual' });
+    const dir = await (await fs.root.getDirectoryHandle('PIONEER')).getDirectoryHandle('rekordbox');
+    await dir.removeEntry('export.pdb');
+
+    const result = await restoreBackup(fs.root, set);
+    expect(result.safetySnapshotId).toBeNull();
+    expect(fs.peek(DB_PATH)).toEqual(original);
+  });
 });

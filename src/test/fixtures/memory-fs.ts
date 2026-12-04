@@ -36,6 +36,36 @@ export interface FaultConfig {
   unplugAfterWrites?: number;
 }
 
+/**
+ * jsdom has no File System Access API, so `supportsWriteAccess()` is false in
+ * it. Install just the two things that function feature-tests; returns the
+ * undo. A test for the "cannot write here" state simply does not call this.
+ */
+export function installWriteSupport(): () => void {
+  const w = window as unknown as Record<string, unknown>;
+  const hadPicker = 'showDirectoryPicker' in w;
+  const previousPicker = w.showDirectoryPicker;
+  const g = globalThis as unknown as Record<string, unknown>;
+  const hadHandle = 'FileSystemFileHandle' in g;
+  const previousHandle = g.FileSystemFileHandle;
+
+  w.showDirectoryPicker = async () => {
+    throw new DOMException('not used in tests', 'AbortError');
+  };
+  g.FileSystemFileHandle = class {
+    async createWritable() {
+      return {};
+    }
+  };
+
+  return () => {
+    if (hadPicker) w.showDirectoryPicker = previousPicker;
+    else delete w.showDirectoryPicker;
+    if (hadHandle) g.FileSystemFileHandle = previousHandle;
+    else delete g.FileSystemFileHandle;
+  };
+}
+
 export class MemoryFileSystem {
   readonly faults: FaultConfig = {};
   private writes = 0;

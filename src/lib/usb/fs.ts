@@ -57,6 +57,26 @@ export function explainCannotWrite(
   );
 }
 
+/**
+ * Can the drive still be listed at all? A folder that is "not found" and a
+ * drive that has been pulled both surface as NotFoundError, so before telling
+ * someone their PIONEER folder is missing, check the drive itself is still there.
+ */
+export async function isDriveReachable(root: FileSystemDirectoryHandle): Promise<boolean> {
+  try {
+    for await (const _entry of root.entries()) {
+      void _entry;
+      break;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export const DRIVE_GONE_MESSAGE =
+  'The drive stopped responding. Is it still plugged in? Nothing on it was changed by this. Plug it back in, open it again, then retry.';
+
 export type DriveErrorKind = 'full' | 'unplugged' | 'denied' | 'other';
 
 /** Walk an error and its `cause` chain, looking at DOMException names. */

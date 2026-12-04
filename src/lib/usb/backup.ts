@@ -31,8 +31,10 @@ import { APP_VERSION, BACKUP_FORMAT_VERSION } from '@/lib/version';
 import {
   UsbAccessError,
   classifyDriveError,
+  DRIVE_GONE_MESSAGE,
   describeDriveError,
   getDirectory,
+  isDriveReachable,
   listDirectoryNames,
   readFileBytes,
   readTextFile,
@@ -205,6 +207,11 @@ export async function listBackups(root: FileSystemDirectoryHandle): Promise<Back
   }
 
   const sets = [...merged.values()].sort((a, b) => b.id.localeCompare(a.id));
+  // "No backups" and "the drive is gone" both look like empty vaults. Tell them
+  // apart, or an unplugged stick reads as "this drive has no safety net".
+  if (sets.length === 0 && !(await isDriveReachable(root))) {
+    throw new UsbAccessError(DRIVE_GONE_MESSAGE);
+  }
   return {
     sets,
     singleCopyIds: sets.filter((s) => s.vaults.length < VAULTS.length).map((s) => s.id),
@@ -352,6 +359,7 @@ export async function createBackup(
 ): Promise<CreateBackupResult> {
   const dbDir = await getDirectory(root, DATABASE_DIR);
   if (!dbDir) {
+    if (!(await isDriveReachable(root))) throw new UsbAccessError(DRIVE_GONE_MESSAGE);
     throw new UsbAccessError('Could not find PIONEER/rekordbox on this drive');
   }
 

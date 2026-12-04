@@ -30,8 +30,10 @@ import {
 import {
   UsbAccessError,
   canWriteToDirectory,
+  DRIVE_GONE_MESSAGE,
   describeDriveError,
   getDirectory,
+  isDriveReachable,
   readFileBytes,
   sha256Hex,
 } from './fs';
@@ -149,6 +151,7 @@ export async function runAutoBackup(input: AutoBackupInput): Promise<AutoBackupO
 
     const live = await readLiveFiles(root);
     if (live.length === 0) {
+      if (!(await isDriveReachable(root))) return { kind: 'failed', message: DRIVE_GONE_MESSAGE };
       return {
         kind: 'skipped',
         reason: 'no-database',
