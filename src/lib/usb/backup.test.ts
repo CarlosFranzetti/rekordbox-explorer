@@ -549,6 +549,19 @@ describe('restoreBackup under failure', () => {
     expect(remaining).toContain(result.safetySnapshotId);
   });
 
+  it('removes only the half-restored file it had just created, when the drive had none', async () => {
+    const fs = makeDrive();
+    const { set } = await createBackup(fs.root, { reason: 'manual' });
+    const dir = await (await fs.root.getDirectoryHandle('PIONEER')).getDirectoryHandle('rekordbox');
+    await dir.removeEntry('export.pdb');
+    fs.seed('PIONEER/rekordbox/exportLibrary.db', new Uint8Array([9]));
+    fs.faults.corruptWritesMatchingPath = /^PIONEER\/rekordbox\/export\.pdb$/;
+
+    await expect(restoreBackup(fs.root, set)).rejects.toThrow(/did not verify/);
+    expect(fs.peek(DB_PATH)).toBeNull();
+    expect(fs.peek('PIONEER/rekordbox/exportLibrary.db')).toEqual(new Uint8Array([9]));
+  });
+
   it('works when the drive has no library at all (nothing to snapshot)', async () => {
     const fs = makeDrive();
     const original = fs.peek(DB_PATH)!;

@@ -151,7 +151,8 @@ is reported by name, with the note that the track still plays on a CDJ.
 
 ## 7. Testing
 
-`npm test` — 276 tests on `for-later`, 180 on `main`. No network, no real filesystem.
+`npm test` — 276 tests on `for-later`, 276 on `main` (counted 2026-12-04, after the on-drive
+backups landed; the earlier figure of 180 had gone stale). No network, no real filesystem.
 
 Two fixtures do the heavy lifting:
 
@@ -160,7 +161,9 @@ Two fixtures do the heavy lifting:
   — so round-trip tests cross-check two implementations rather than confirming the writer
   agrees with itself.
 - **`src/test/fixtures/memory-fs.ts`** is an in-memory File System Access API with **fault
-  injection**: `failWritesMatching`, `corruptWritesMatching`, `failMkdirMatching`. This is
+  injection**: `failWritesMatching`, `corruptWritesMatching`, `failMkdirMatching`, plus (on
+  `main`) the path-matched variants, `quotaBytes` (drive full), and `unplugged` /
+  `unplugAfterWrites` (stick pulled mid-backup). This is
   what makes "what happens when the drive starts failing mid-write" a unit test instead of
   a hope.
 
@@ -170,7 +173,11 @@ Two fixtures do the heavy lifting:
 | `pdb/playlists.test.ts` | Read, write, byte-preservation, multi-page, validation, cycles |
 | `rekordbox-parser.test.ts` | Row layouts, near/far name offsets, presence bitmap, malformed input |
 | `playlist-draft.test.ts` | Every edit operation, immutability, diffing |
-| `usb/backup.test.ts` | Dual vaults, verification, rotation, restore, corruption |
+| `usb/backup.test.ts` | Dual vaults, verification, rotation, restore, corruption; on `main` also drive full, drive unplugged, rollback after a failed restore, damaged backup refused, nothing deleted outside the vaults |
+| `usb/auto-backup.test.ts` (`main`) | Identical library → no new snapshot; changed → exactly one; failure → a value, never a throw; no rotation on doubt; permission and read-only skips |
+| `components/backup/BackupsDialog.test.tsx` (`main`) | "Cannot write here" states (virtual root, no drive), first-run offer, confirm-before-restore text, damaged backup refused, unplugged drive, delete confirm |
+| `hooks/useRekordbox.autobackup.test.tsx` (`main`) | The picker is `read` unless auto-backup is on, snapshot only after the library loaded, a failing backup leaves the library loaded |
+| `hooks/useSettings.test.tsx` · `zip.test.ts` (`main`) | Auto-backup defaults OFF and survives reload; limit clamped; ZIP stores files verbatim |
 | `usb/commit.test.ts` | All 8 steps, rollback, abort paths |
 | `export/exporters.test.ts` | Escaping — CSV formula injection, M3U8 line injection, XML |
 | `audio/aiff.test.ts` · `wav.test.ts` | Bit depths, endianness, signedness, truncation, compressed variants. These are the *only* proof the decoders work — Chrome cannot decode AIFF, so there is nothing to cross-check against. |
@@ -183,15 +190,17 @@ Two fixtures do the heavy lifting:
 |---|---|---|---|
 | Open a folder | ✅ | ✅ read-only, via a directory input (`main`; not yet on `for-later`) | ❌ |
 | Read `export.pdb` | ✅ | ✅ | ✅ via file picker |
-| Edit, back up, restore | ✅ | ❌ | ❌ |
+| Back up, restore (`main`) · edit playlists (`for-later`) | ✅ | ❌ | ❌ |
 | Audition tracks | ✅ | ✅ (`main`) | ✅ after **Add audio** (`main`) |
 | Export / print | ✅ | ✅ | ✅ |
 | Relocate an XML | ✅ (`main`) | ✅ (`main`) | ✅ (`main`) |
 
 Write support is gated on `supportsWriteAccess()` — `showDirectoryPicker` plus
-`FileSystemFileHandle.prototype.createWritable`. The directory is picked `mode: 'read'` and
-upgraded to `readwrite` only when the user first tries to write, so read-only visitors are
-never prompted.
+`FileSystemFileHandle.prototype.createWritable` — and, per drive, `canWriteToDirectory(root)`,
+which feature-tests the handle (a directory input's virtual root has no `removeEntry`). On `main`
+the directory is picked `mode: 'read'`, or `readwrite` when automatic backups are switched on
+(the click is the gesture, so one prompt); otherwise it is upgraded only when a Backups button
+is pressed (`ensureReadWritePermission`). Read-only visitors are never prompted.
 
 `createWritable()` writes through a swap file and swaps on close, so a crash mid-write
 leaves the original intact.

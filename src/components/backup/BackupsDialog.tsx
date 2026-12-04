@@ -134,8 +134,9 @@ export function BackupsDialog({
       await action();
     } catch (error) {
       const text = error instanceof Error ? error.message : describeDriveError(error);
+      // Shown in the window itself, where the person is looking; a toast on top
+      // of the same words would only cover the buttons.
       setNotice({ tone: 'error', text });
-      toast({ title: 'That did not work', description: text, variant: 'destructive' });
     } finally {
       setBusy(null);
     }
