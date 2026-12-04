@@ -81,6 +81,11 @@ when the library changed, and truthful drive-write messaging everywhere. See `me
 | Item | Branch |
 |---|---|
 | GitHub repo topics (`docs/TOPICS.md` has the command) | *repo setting* |
+| ~~**Browse and play any folder, no rekordbox needed**~~ — done on `main` 2026-12-04. `memorystate.md` §1m. | done on `main` |
+| ~~**Large libraries stall**~~ — done on `main` 2026-12-04: memoised, windowed table. 20k tracks open in 0.2 s, was 3.8 s. §1o. | done on `main` |
+| ~~**Parser and SQLite hardening from the 2026-12-04 review**~~ — done on `main`. §1n. **`for-later` has a different PDB parser and needs the same review.** | `for-later` |
+| **`react-router` advisories** — the fix is a major version. Only `/` and `*` are routed; consider removing the router instead of upgrading it. | `main` |
+| **PDF export prints non-Latin text wrongly** — jsPDF's built-in fonts are WinAnsi only. Embed a Unicode font, loaded with the rest of the PDF code. | `main` |
 | **Port the 2026-12-01 `main` work to `for-later`**: player outside Chrome (`virtual-fs.ts`, `audio/loose.ts`), XML relocation, the landing-screen feedback link. Crash + boot screens and the issue templates are already on both. `memorystate.md` §1h–1k. | `for-later` |
 | ~~**Player silent outside desktop Chrome**~~ — fixed on `main` 2026-12-01. A tap on a phone did nothing at all. The bar now always appears and says why; audio can be added by hand; Firefox and Safari can open a whole drive. | done on `main` |
 | ~~**Tracks dropped over one implausible field**~~ — fixed on `main` 2026-12-01. Bitrate over 10,000 kbps removed real 32-bit/192 kHz files from the library. The field is blanked, the track kept. **Audit `for-later`'s parser for the same.** | `for-later` |
@@ -249,6 +254,19 @@ next/previous follow the current sort and filter.
 - [ ] Keyboard shortcuts (space, arrows) and total playing time for the visible list.
 - [ ] Remember added audio between visits, so a phone user does not re-pick every time.
       Needs IndexedDB and a size cap; ask before building.
+
+## P11 — What DJs ask for → `main`, all read-only
+
+From forum research on 2026-12-04 (excerpts, not counts — treat the order as a rough
+signal). Each of these reads the stick and writes nothing.
+
+- [ ] **Pre-gig drive check.** One screen: tracks whose audio file is missing from the
+      stick, duplicate entries, tracks with no analysis data, formats a given player
+      refuses. The most common complaints are all variations of "it failed at the gig".
+- [ ] **Gig history to tracklist.** The HISTORY playlists a player writes to the stick,
+      as text ready to paste into Mixcloud or 1001Tracklists. Needs the history tables.
+- [ ] **Compare two sticks**, and save cue points to XML. Restoring cues is a write and
+      belongs on `for-later`.
 
 ## P10 — Playlists from a phone → study in `docs/MOBILE-PLAYLISTS.md`
 

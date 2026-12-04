@@ -47,6 +47,8 @@ jsPDF · react-qr-code · Vitest. **No backend.**
 | `src/components/AppErrorBoundary.tsx` | Crash screen. The static boot screen in `index.html` covers what it cannot. |
 | `src/components/RelocateXmlDialog.tsx` · `src/lib/xml-relocate.ts` | Re-root track locations in a rekordbox XML |
 | `src/lib/virtual-fs.ts` | Read-only directory handle over a directory input — Firefox, Safari |
+| `src/lib/audio/folder-tracks.ts` | Turns a folder's audio files into playable tracks — browse and play without rekordbox |
+| `scripts/serve-production.cjs` | Serves `dist/` with the production headers. Check the player against this, never `vite preview`. |
 | `src/lib/audio/loose.ts` | Audio picked file by file, matched to tracks by name — phones |
 | `src/lib/rekordbox-parser.ts` | Binary `.pdb` parser — the core engine |
 | `src/lib/pdf-export.ts` | PDF generation |
@@ -177,6 +179,9 @@ hardcoded list is wrong on somebody's machine and the failure mode is silence.
   phone did nothing at all. Pinned by `PlayerBar.test.tsx`.
 - Loose files match tracks by name, **NFC-normalised and case-folded**. Drop either and an
   accented title silently never plays.
+- **Check the player under the production CSP** (`scripts/serve-production.cjs`). The preview
+  server sends none; native playback was once blocked in production while every local
+  check passed.
 - **Check the player on a phone profile, not just in tests.** And run headless browser
   checks with `LANG=C.UTF-8`, or non-ASCII filenames fail for reasons unrelated to the app.
 - The bar publishes `--player-h`, measured to the bottom of the viewport, and the track
@@ -202,6 +207,12 @@ in `src/App.tsx`). The boot screen in `index.html` may say nothing was written, 
 only shows before any code has run. Errors before React mounts are covered by the
 static boot screen inside `#root` in `index.html`; do not move it out of `#root`, React
 replacing it is the whole mechanism.
+
+## Large libraries
+
+`TrackTable` is memoised and draws only the rows near the screen. Keep its props stable —
+an inline callback or a freshly built array on each render brings back a full redraw sixty
+times a second while a track plays. `memorystate.md` §1o has the numbers.
 
 ## Writing for users
 

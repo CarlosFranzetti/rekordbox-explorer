@@ -565,6 +565,84 @@ on a removable drive. `backup.test.ts` and friends are in `trd.md` §7.
 
 ---
 
+## 1m. Browse and play any folder — no rekordbox needed (`main`, 2026-12-04)
+
+The file browser could list files but not play them, and was only reachable once a
+rekordbox database had loaded; a plain folder of music ended at "Not a Rekordbox USB".
+
+- **The landing screen offers "Browse and play any music folder"**, and the not-a-library
+  state offers "Browse and play these files anyway" instead of a dead end.
+- **There is no second player.** `src/lib/audio/folder-tracks.ts` turns the audio files of
+  the folder on screen into `Track`s whose `filePath` is their path from the opened
+  folder, with negative ids. The existing hook does the rest: both engines, seeking, the
+  same messages. The folder on screen is the queue.
+- **`status.filesOnly`** marks a library-less folder; `LibraryView` opens on the browser.
+- Three routes in: the File System Access picker, a directory input (Firefox, Safari), and
+  — where no folder can be picked at all, older iPhones — a plain multi-file input whose
+  files become the contents of a virtual root.
+- One hidden directory input serves both this and the library route, so a ref records
+  which was asked for. It is set by **both** callers, because a cancelled pick fires no
+  event that could clear it.
+
+## 1n. A review of `main`, and what it found (2026-12-04)
+
+A read-only review by a second engineer, each finding with a failing input. Fixed the same
+day unless noted:
+
+- **The SQLite walker had no limits.** A page pointing at itself overflowed the stack; an
+  interior page listing one child a thousand times turned 16 KB into a million rows; a
+  record claiming 300 MB allocated it. Each page is now visited once per walk and a record
+  cannot be longer than its file. The key is public, so such a file is trivial to make.
+- **A playlist whose folder row was missing vanished with everything in it.** Shown at the
+  top level now; an undecodable name becomes "Untitled"; children are in player order.
+- **The XML scan was quadratic** on tags that never close — 560 KB took 43 s. Linear now.
+- A PDB table listed many times was walked once per listing; one unreadable page ended
+  the walk of its table; a broken `exportExt.pdb` refused a good library.
+- The per-row `console.error` calls in the parser are gone. A damaged file printed
+  millions, and the console was the slowest part of the parse.
+- **`main` had no parser tests**, which is how these survived. `rekordbox-parser.test.ts`
+  now exists, on the fixture builder brought over from `for-later`
+  (`src/test/fixtures/pdb-fixture.ts`, written independently of the parser).
+
+**Not fixed, on purpose:** `react-router` 6 has open advisories whose fix is a major
+version; only `/` and `*` are routed, so the exposure is small — roadmap P2. PDF export
+uses jsPDF's built-in fonts, so Cyrillic, CJK and some Latin letters print wrongly —
+roadmap P2. The remaining `npm audit` items are test tooling that never ships.
+
+## 1o. Twenty thousand tracks (`main`, 2026-12-04)
+
+Measured in a real browser on a synthetic 20,000-track library:
+
+| | before | after |
+|---|---|---|
+| opening the library | 3.8 s | 0.2 s |
+| frames per second while a track plays | 3 | 60 |
+| typing 15 characters in search | 6.0 s | 0.1 s |
+
+Two causes. **The position readout ticks on every animation frame, and each tick redrew
+the whole table** — `useAudition` lives in `LibraryView`. `TrackTable` is now `memo`ised
+and given stable props; the track list is memoised in `Index.tsx`, because a fresh array
+on every render also made the table jump to its top whenever anything else changed.
+**And all 20,000 rows were in the document.** Only the rows near the screen are drawn,
+with two spacer rows keeping the scrollbar as it was. The row height is measured, since
+it follows the font-size setting. Tables under 300 rows are drawn in full, as before.
+
+The cost: the browser's own find-in-page cannot see rows that are not drawn. The search
+box can.
+
+## 1p. Test under the production headers (2026-12-04)
+
+`vite preview` sends no Content-Security-Policy. Every audio format played there while
+native playback was blocked in production, because the policy had no `media-src blob:` —
+`default-src 'self'` covers media, and the player hands `<audio>` a blob URL. The owner
+found and fixed it from a real device; the tests here could not have.
+
+`scripts/serve-production.cjs` serves `dist/` with the headers from `vercel.json`. Browser
+checks of the player go through it. Parallel agents each need their own port (third
+argument): two of them shared one, and one spent a while testing the other's build.
+
+---
+
 ## 2. The rollback: ranked suspects
 
 Nobody captured the error, so this is analysis, not diagnosis. Ranked by how well each

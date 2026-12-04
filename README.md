@@ -33,6 +33,7 @@ machine.
 | ▶️ **Auditions your tracks** | Play straight off the stick — including AIFF, which no Chromium can play on its own. |
 | 🚑 **Rescues a drive that died** | Finds an intact library when the one rekordbox uses was cut off mid-write. |
 | 🛟 **Backs up your library on the drive** | Two checked copies of `export.pdb` on the stick itself, and a one-click restore if something goes wonky. Chrome or Edge on a computer; off until you switch it on. |
+| 📂 **Plays any folder of music** | No rekordbox needed. Open a folder — or pick a few tracks on a phone — and click a file to hear it. Next and previous walk the folder. |
 | 🔀 **Points an XML at a new drive** | Moved your music, or carrying a collection from Mac to PC? Rewrites the track locations in a rekordbox XML and touches nothing else. |
 | 📄 **PDF setlists** | Printable, respects your visible columns. |
 | 🎛️ **Tells you the truth about hardware** | Which players will read this drive, and which will not. |
