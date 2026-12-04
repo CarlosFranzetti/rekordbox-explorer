@@ -151,7 +151,7 @@ is reported by name, with the note that the track still plays on a CDJ.
 
 ## 7. Testing
 
-`npm test` — 276 tests on `for-later`, 276 on `main` (counted 2026-12-04, after the on-drive
+`npm test` — 276 tests on `for-later`, 322 on `main` (counted 2026-12-04, after the on-drive
 backups landed; the earlier figure of 180 had gone stale). No network, no real filesystem.
 
 Two fixtures do the heavy lifting:

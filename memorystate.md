@@ -21,7 +21,7 @@ when something here looks arbitrary and you want to know why.
 | **`for-later`** | The full playlist-**editor** release, parked and unmerged, kept in step with every `main` feature above |
 | **PR #9** | Merged, then rolled back. History intact. |
 
-Both branches build clean and pass their suites — `main` 276 tests (2026-12-04; was 197 before backups), `for-later` 276.
+Both branches build clean and pass their suites — `main` 322 tests (2026-12-04), `for-later` 276.
 Everything added since the rollback is now live.
 
 **`main` is ahead of `for-later` as of 2026-12-01.** The crash screen and boot screen
@@ -640,6 +640,40 @@ found and fixed it from a real device; the tests here could not have.
 `scripts/serve-production.cjs` serves `dist/` with the headers from `vercel.json`. Browser
 checks of the player go through it. Parallel agents each need their own port (third
 argument): two of them shared one, and one spent a while testing the other's build.
+
+## 1q. Decoded audio starts at once (`main`, 2026-12-04)
+
+AIFF and the WAV variants a browser refuses used to be read **whole**, decoded whole, and
+only then played: seconds of silence for a 100 MB file off a USB stick, and about three
+times the file's size in memory.
+
+Now `src/lib/audio/pcm-stream.ts` reads the header alone to find where the samples are,
+and `useAudition` reads about one second, starts it, then keeps 15–20 seconds scheduled
+ahead in five-second pieces. Each piece's start time is computed from its **frame index**,
+not the clock, so the pieces are contiguous to the sample. Seeking stops what is scheduled
+and reads from the new byte offset.
+
+Measured on a 10-minute 24-bit AIFF (159 MB), local disk, three runs each:
+
+| | before | after |
+|---|---|---|
+| double-click to sound scheduled | about 1.4 s | about 0.09 s |
+| memory after four seconds | 368 MB | 23 MB |
+
+A real USB stick is slower to read than the disk this was measured on, so the old path
+was worse than this shows and the new one barely changes.
+
+- The audio context is created at the **file's own sample rate**, so pieces are not
+  resampled one at a time; if the browser refuses the rate it falls back and resamples.
+- A generation counter drops every stale async step. Rapid double-clicks through six
+  tracks end on the last one with no stale error; closing during a load starts nothing.
+- `decodeAiff` and `decodeWav` are now thin wrappers over the same layer, and a test
+  checks that decoding in pieces gives exactly the samples that decoding whole does.
+
+Verified in a browser under the production headers: all fourteen playable formats on
+desktop and phone profiles, pause, resume, running to the end, and seeking in the large
+file. **Not verified by ear** — the schedule is contiguous, which is not the same as
+somebody listening for a click — and not on a physically slow stick.
 
 ---
 

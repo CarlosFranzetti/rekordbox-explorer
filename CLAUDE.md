@@ -53,7 +53,8 @@ jsPDF · react-qr-code · Vitest. **No backend.**
 | `src/lib/rekordbox-parser.ts` | Binary `.pdb` parser — the core engine |
 | `src/lib/pdf-export.ts` | PDF generation |
 | `src/lib/audio/formats.ts` | Runtime codec probe — native, decode, or unsupported |
-| `src/lib/audio/aiff.ts` · `wav.ts` | Hand-written PCM decoders for what Chrome refuses |
+| `src/lib/audio/pcm-stream.ts` | Finds the samples from the header alone and decodes any slice of them — what lets a large AIFF start at once |
+| `src/lib/audio/aiff.ts` · `wav.ts` | Hand-written PCM decoders for what Chrome refuses, built on `pcm-stream.ts` |
 | `src/lib/recovery/` | Damaged-drive recovery — read-only, XML out |
 | `src/lib/usb/fs.ts` · `backup.ts` · `auto-backup.ts` · `recovery-note.ts` | On-drive backup vaults, restore, the "back up when opened?" decision, the note at the drive root |
 | `src/components/backup/BackupsDialog.tsx` | The Backups window — also reachable from the error screen when the library will not open |
@@ -164,6 +165,10 @@ codecs does not, and both return the same empty string from `canPlayType`. A
 hardcoded list is wrong on somebody's machine and the failure mode is silence.
 `formats.ts` resolves each file to `native`, `decode` or `unsupported`.
 
+- **Decoded audio is streamed, never read whole.** About a second is read and started,
+  then 15–20 seconds are kept scheduled ahead. Start times come from frame counts, not
+  the clock. Do not go back to `file.arrayBuffer()` on the whole file: on a USB stick that
+  is seconds of silence and three times the file in memory. `memorystate.md` §1q.
 - **Chrome cannot play AIFF at all** — not via `<audio>`, not via `decodeAudioData` —
   and Chrome is the only browser with the File System Access API this app needs. Most
   of a vinyl-leaning library is AIFF, so `aiff.ts` decodes it directly. Do not delete
