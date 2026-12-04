@@ -5,6 +5,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Label } from '@/components/ui/label';
 import { Checkbox } from '@/components/ui/checkbox';
 import { cn } from '@/lib/utils';
+import { canWriteToDirectory } from '@/lib/usb/fs';
 
 export type ColorScheme = 'dark' | 'midnight' | 'light' | 'arctic';
 
@@ -15,6 +16,10 @@ interface SettingsPanelProps {
   onFontSizeChange: (size: number) => void;
   hiddenColumns: string[];
   onToggleColumn: (key: string) => void;
+  /** Back up the drive's library each time it is opened with changes. */
+  autoBackup?: boolean;
+  onAutoBackupChange?: (on: boolean) => void;
+  rootHandle?: FileSystemDirectoryHandle | null;
 }
 
 const schemes: { value: ColorScheme; label: string; icon: typeof Sun }[] = [
@@ -40,6 +45,9 @@ export function SettingsPanel({
   onFontSizeChange,
   hiddenColumns,
   onToggleColumn,
+  autoBackup = false,
+  onAutoBackupChange,
+  rootHandle = null,
 }: SettingsPanelProps) {
   const [open, setOpen] = useState(false);
 
@@ -163,6 +171,30 @@ export function SettingsPanel({
             Title, Artist, and Album are always visible.
           </p>
         </div>
+
+        {/* Automatic backups: the one setting that lets this app write to a drive */}
+        {onAutoBackupChange && (
+          <div className="mt-4 space-y-2">
+            <Label className="text-sm text-muted-foreground">Backups</Label>
+            <div className="flex items-start space-x-2">
+              <Checkbox
+                id="setting-auto-backup"
+                checked={autoBackup}
+                disabled={!canWriteToDirectory(rootHandle)}
+                onCheckedChange={(next) => onAutoBackupChange(next === true)}
+                className="mt-0.5"
+              />
+              <label htmlFor="setting-auto-backup" className="text-sm font-medium leading-snug">
+                Back up the drive automatically when I open it
+              </label>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {canWriteToDirectory(rootHandle)
+                ? 'Off by default. When on, a checked copy of the library is saved on the drive, in its two backup folders only, if it changed since the last one. Needs Chrome or Edge on a computer.'
+                : 'Needs Chrome or Edge on a computer. This drive was opened read-only, so nothing will be written to it.'}
+            </p>
+          </div>
+        )}
       </PopoverContent>
     </Popover>
   );

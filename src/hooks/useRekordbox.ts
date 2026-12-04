@@ -13,6 +13,16 @@ import { checkDrive, describeCompatibility, comparePlaylists } from '@/lib/libra
 import { readOneLibraryFromDrive } from '@/lib/onelibrary/load';
 import { createVirtualRoot, isDirectoryInputSupported, looksLikeDirectoryPick } from '@/lib/virtual-fs';
 import { addLooseFiles, type LooseAudio } from '@/lib/audio/loose';
+import { getSettings } from '@/hooks/useSettings';
+import { canWriteToDirectory, supportsWriteAccess } from '@/lib/usb/fs';
+import { runAutoBackup } from '@/lib/usb/auto-backup';
+import type { RekordboxDatabase } from '@/types/rekordbox';
+
+function countPlaylists(playlists: Playlist[]): number {
+  let n = 0;
+  for (const p of playlists) n += (p.isFolder ? 0 : 1) + countPlaylists(p.children);
+  return n;
+}
 
 // Check if File System Access API is supported
 export function isFileSystemAccessSupported(): boolean {
@@ -34,6 +44,62 @@ export function useRekordbox() {
   const [sortColumn, setSortColumn] = useState<SortColumn>('title');
   const [sortDirection, setSortDirection] = useState<SortDirection>('asc');
   const { toast } = useToast();
+
+  // Runs after the library is on screen. It can only ever add a toast: a backup
+  // that fails must not be able to take away a library that loaded.
+  const autoBackupAfterLoad = useCallback(
+    async (handle: FileSystemDirectoryHandle, database: RekordboxDatabase) => {
+      try {
+        const { autoBackup, backupLimit } = getSettings();
+        if (!autoBackup || !canWriteToDirectory(handle)) return;
+
+        const outcome = await runAutoBackup({
+          root: handle,
+          trackCount: database.tracks.length,
+          playlistCount: countPlaylists(database.playlists),
+          limit: backupLimit,
+        });
+
+        switch (outcome.kind) {
+          case 'created':
+            toast({
+              title: 'Backup saved on the drive',
+              description:
+                (outcome.verifiedVaults.length === 2
+                  ? 'Two verified copies of your library are now on the drive.'
+                  : 'One verified copy is on the drive; the second location could not be written.') +
+                (outcome.notRotatedBecause
+                  ? ` Older backups were all kept, because ${outcome.notRotatedBecause}.`
+                  : '') +
+                ' Open Backups to see or restore them.',
+            });
+            break;
+          case 'skipped':
+            if (outcome.reason === 'no-write-access' || outcome.reason === 'no-database') break;
+            toast({ title: 'Library loaded; no backup was made', description: outcome.message });
+            break;
+          case 'failed':
+            toast({
+              title: 'Library loaded, but the backup did not happen',
+              description: `Your library is fine and the library files on the drive were not changed. ${outcome.message} Open Backups to try again.`,
+              variant: 'destructive',
+            });
+            break;
+          default:
+            // Already backed up. Nothing to say.
+            break;
+        }
+      } catch (error) {
+        console.error('Automatic backup error:', error);
+        toast({
+          title: 'Library loaded, but the backup did not happen',
+          description: 'Your library is fine and the library files on the drive were not changed. Open Backups to try again.',
+          variant: 'destructive',
+        });
+      }
+    },
+    [toast]
+  );
 
   // Everything after "which folder?" is the same whether the folder came from
   // the File System Access picker or from a directory input, so the picker is
@@ -135,6 +201,9 @@ export function useRekordbox() {
             description: `Successfully loaded ${mergedDb.tracks.length} tracks from Rekordbox database.`,
             variant: 'default',
           });
+
+          // After the library is showing, never before.
+          void autoBackupAfterLoad(handle, mergedDb);
         } catch (parseError) {
           console.error('Parse error:', parseError);
 
@@ -219,11 +288,14 @@ export function useRekordbox() {
         message: errorMessage
       });
     }
-  }, [toast]);
+  }, [toast, autoBackupAfterLoad]);
 
   const selectFolder = useCallback(async () => {
     if ('showDirectoryPicker' in window) {
-      await openFolder(() => window.showDirectoryPicker({ mode: 'read' }));
+      // Read-write only when automatic backups are on. The click that got us here
+      // is the user gesture, so this is the one prompt there will be.
+      const mode = getSettings().autoBackup && supportsWriteAccess() ? 'readwrite' : 'read';
+      await openFolder(() => window.showDirectoryPicker({ mode }));
       return;
     }
     // Firefox and desktop Safari have no directory picker, but they do have
@@ -238,6 +310,13 @@ export function useRekordbox() {
         'This browser cannot open a folder. Pick the export.pdb file on its own instead — it is in PIONEER/rekordbox on the drive.',
     });
   }, [openFolder]);
+
+  // Read the same drive again, e.g. after a restore replaced the library files.
+  const reloadLibrary = useCallback(async () => {
+    if (!rootHandle) return;
+    setSelectedPlaylist(null);
+    await openFolder(async () => rootHandle);
+  }, [rootHandle, openFolder]);
 
   const addAudioFiles = useCallback((files: ArrayLike<File>) => {
     setLooseAudio((current) => addLooseFiles(current, files));
@@ -580,6 +659,7 @@ export function useRekordbox() {
     folderInputRef,
     handleFolderInput,
     looseAudio,
-    addAudioFiles
+    addAudioFiles,
+    reloadLibrary
   };
 }

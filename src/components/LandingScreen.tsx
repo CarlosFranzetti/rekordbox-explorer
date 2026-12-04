@@ -6,6 +6,7 @@ import { isFileSystemAccessSupported } from '@/hooks/useRekordbox';
 import { DonateSection } from '@/components/DonateSection';
 import { isDirectoryInputSupported } from '@/lib/virtual-fs';
 import { RelocateXmlDialog } from '@/components/RelocateXmlDialog';
+import { BackupsDialog } from '@/components/backup/BackupsDialog';
 
 interface LandingScreenProps {
   status: USBStatus;
@@ -17,6 +18,9 @@ interface LandingScreenProps {
   onFileInput?: (event: React.ChangeEvent<HTMLInputElement>) => void;
   folderInputRef?: React.RefObject<HTMLInputElement>;
   onFolderInput?: (event: React.ChangeEvent<HTMLInputElement>) => void;
+  /** The drive that was just opened, if any - kept so a broken library can be restored. */
+  rootHandle?: FileSystemDirectoryHandle | null;
+  onReloadLibrary?: () => void;
 }
 
 function PlayerRow({ ok, label, detail }: { ok: boolean; label: string; detail: string }) {
@@ -109,7 +113,7 @@ export function CompatibilityInfo({ drive }: { drive: DriveReport }) {
   );
 }
 
-export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onSelectFile, fileInputRef, onFileInput, folderInputRef, onFolderInput }: LandingScreenProps) {
+export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onSelectFile, fileInputRef, onFileInput, folderInputRef, onFolderInput, rootHandle, onReloadLibrary }: LandingScreenProps) {
   const supportsFileSystemAccess = isFileSystemAccessSupported();
   // Firefox and desktop Safari: no directory picker, but a directory input.
   const supportsFolderInput = !supportsFileSystemAccess && isDirectoryInputSupported() && !!folderInputRef;
@@ -318,6 +322,23 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
           </p>
 
           {(status.type === 'idle' || status.type === 'error' || status.type === 'invalid') && <RelocateXmlDialog />}
+
+          {/* A library that will not open is exactly when a backup on the drive matters. */}
+          {rootHandle && (status.type === 'error' || status.type === 'partial') && (
+            <div className="rounded-lg border bg-card p-3 text-sm">
+              <p className="text-muted-foreground">
+                If a backup made by this app is on the drive, you can put it back. Nothing is
+                replaced until you confirm.
+              </p>
+              <div className="mt-2">
+                <BackupsDialog
+                  root={rootHandle}
+                  onRestored={onReloadLibrary}
+                  triggerClassName="border border-border"
+                />
+              </div>
+            </div>
+          )}
 
           {/* The people using this are the test team. Ask them, where they are. */}
           <p className="text-center text-xs text-muted-foreground">

@@ -72,8 +72,9 @@ interface AppErrorBoundaryProps {
   children: ReactNode;
   /**
    * What is true about the user's drive right now. Passed in rather than
-   * written here because it differs by build: the viewer never writes, the
-   * editor can — and a reassurance that is false is worse than none.
+   * written here because it differs by build: the viewer writes only for
+   * backups and restores, the editor writes playlists — and a reassurance that
+   * is false is worse than none.
    */
   reassurance?: string;
   /**

@@ -35,6 +35,28 @@ export function canWriteToDirectory(root: FileSystemDirectoryHandle | null | und
   return typeof candidate.removeEntry === 'function' && typeof candidate.getFileHandle === 'function';
 }
 
+/**
+ * Why backups cannot be made or restored here, in words for someone standing at
+ * a booth - or null when they can. Decided by feature test on the handle, never
+ * by user agent.
+ */
+export function explainCannotWrite(
+  root: FileSystemDirectoryHandle | null | undefined
+): string | null {
+  if (canWriteToDirectory(root)) return null;
+  if (!root) {
+    return (
+      'No drive is open, so there is nothing to back up or restore. A single file cannot be backed up. ' +
+      'To make or restore backups, open the whole USB drive in Chrome or Edge on a computer.'
+    );
+  }
+  return (
+    'This browser can only read the drive (Firefox, Safari and phones cannot write to one), so backups cannot ' +
+    'be made or restored here. You can still look at, verify and download any backups already on the drive. ' +
+    'To make or restore backups, open the drive in Chrome or Edge on a computer.'
+  );
+}
+
 export type DriveErrorKind = 'full' | 'unplugged' | 'denied' | 'other';
 
 /** Walk an error and its `cause` chain, looking at DOMException names. */

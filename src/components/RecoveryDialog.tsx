@@ -13,7 +13,8 @@ import { attemptRecovery, type RecoveryReport, type RecoverySource } from '@/lib
  * the drive vanished is generally fine.
  *
  * So this reads every library it can find, shows the health of each, and offers
- * a rekordbox XML built from whichever kept the most. It never writes.
+ * a rekordbox XML built from whichever kept the most. It never writes. (Backups,
+ * which do write, are a separate window: backup/BackupsDialog.tsx.)
  */
 
 const HEALTH_LABEL: Record<string, string> = {
@@ -132,7 +133,7 @@ export function RecoveryDialog({ root }: { root: FileSystemDirectoryHandle | nul
         <p className="text-sm text-muted-foreground">
           For a drive that was unplugged without ejecting. This reads every library on the
           stick — rekordbox, OneLibrary and Engine DJ — and rebuilds your playlists from
-          whichever survived. <strong className="text-foreground">Nothing is written to the drive.</strong>
+          whichever survived. <strong className="text-foreground">Recovery itself writes nothing to the drive.</strong>
         </p>
 
         {!root && (

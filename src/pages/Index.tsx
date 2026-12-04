@@ -28,7 +28,8 @@ const Index = () => {
     handleFolderInput,
     looseAudio,
     addAudioFiles,
-    rootHandle
+    rootHandle,
+    reloadLibrary
   } = useRekordbox();
 
   // Show library view when database is loaded
@@ -55,6 +56,7 @@ const Index = () => {
         onNavigateUp={navigateUp}
         onLoadFileEntries={loadFileEntries}
         onReset={reset}
+        onReloadLibrary={reloadLibrary}
       />
     );
   }
@@ -71,6 +73,8 @@ const Index = () => {
       onFileInput={handleFileInput}
       folderInputRef={folderInputRef}
       onFolderInput={handleFolderInput}
+      rootHandle={rootHandle}
+      onReloadLibrary={reloadLibrary}
     />
   );
 };
