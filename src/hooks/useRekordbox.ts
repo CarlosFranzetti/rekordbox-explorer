@@ -372,21 +372,27 @@ export function useRekordbox() {
       let mergedDb = baseDb;
 
       if (!isSmallScreen && exportFile && exportExtFile) {
-        const extDb = await parseRekordboxDatabaseFromFile(exportExtFile);
-        const extById = new Map(extDb.tracks.map((t) => [t.id, t] as const));
+        // The extension file only fills gaps. A broken or empty one must not
+        // cost the library that loaded perfectly well without it.
+        try {
+          const extDb = await parseRekordboxDatabaseFromFile(exportExtFile);
+          const extById = new Map(extDb.tracks.map((t) => [t.id, t] as const));
 
-        mergedDb = {
-          ...baseDb,
-          tracks: baseDb.tracks.map((t) => {
-            const ext = extById.get(t.id);
-            if (!ext) return t;
-            return {
-              ...t,
-              bpm: t.bpm > 0 ? t.bpm : ext.bpm,
-              genre: t.genre ? t.genre : ext.genre,
-            };
-          }),
-        };
+          mergedDb = {
+            ...baseDb,
+            tracks: baseDb.tracks.map((t) => {
+              const ext = extById.get(t.id);
+              if (!ext) return t;
+              return {
+                ...t,
+                bpm: t.bpm > 0 ? t.bpm : ext.bpm,
+                genre: t.genre ? t.genre : ext.genre,
+              };
+            }),
+          };
+        } catch {
+          mergedDb = baseDb;
+        }
       }
 
       // Anything else picked alongside the database is taken to be audio, so

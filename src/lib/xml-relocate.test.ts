@@ -150,3 +150,39 @@ describe("relocateXml", () => {
     expect(relocateXml(xml, "", "E:/")).toEqual({ xml, changed: 0, unchanged: 1 });
   });
 });
+
+describe("a file that is not well-formed", () => {
+  // The old single regex was quadratic here: 560 KB took 43 seconds.
+  it("finishes quickly on thousands of tags that never close", () => {
+    const hostile = "<TRACK ".repeat(200_000);
+    const started = performance.now();
+    const result = relocateXml(hostile, "D:/", "E:/");
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(result.xml).toBe(hostile);
+    expect(result.changed).toBe(0);
+  });
+
+  it("still relocates the complete tags before one that is cut off", () => {
+    const xml =
+      '<TRACK Location="file://localhost/D:/a.mp3"/>\n<TRACK Location="file://localhost/D:/b.mp3';
+    const result = relocateXml(xml, "D:/", "E:/");
+    expect(result.changed).toBe(1);
+    expect(result.xml).toBe(
+      '<TRACK Location="file://localhost/E:/a.mp3"/>\n<TRACK Location="file://localhost/D:/b.mp3',
+    );
+  });
+
+  it("does not mistake a longer element name for a track", () => {
+    const xml = '<TRACKLIST Location="file://localhost/D:/a.mp3"/>';
+    expect(relocateXml(xml, "D:/", "E:/").xml).toBe(xml);
+  });
+
+  it("stays fast on a large well-formed collection", () => {
+    const row = '<TRACK TrackID="1" Name="x" Location="file://localhost/D:/Music/x.mp3"/>\n';
+    const big = row.repeat(100_000);
+    const started = performance.now();
+    const result = relocateXml(big, "D:/", "E:/");
+    expect(result.changed).toBe(100_000);
+    expect(performance.now() - started).toBeLessThan(3000);
+  });
+});

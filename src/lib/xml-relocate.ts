@@ -22,8 +22,6 @@ export interface RelocateResult {
 /** Bucket for values we cannot read, so the counts still add up to `total`. */
 const UNREADABLE_ROOT = "(unreadable)";
 
-// Quote-aware so a ">" inside an attribute value cannot end the tag early.
-const TRACK_TAG_RE = /<TRACK\b(?:"[^"]*"|'[^']*'|[^>"'])*>/g;
 const ATTR_RE = /(\s)([^\s=/>"']+)(\s*=\s*)("[^"]*"|'[^']*')/g;
 const SCHEME_RE = /^file:\/\/(?:localhost)?(?=\/)/i;
 const ENTITY_RE = /^&(#x[0-9a-fA-F]+|#[0-9]+|amp|lt|gt|quot|apos);/;
@@ -137,14 +135,54 @@ function encodeRoot(root: string, quote: string): string {
 
 /** Visits every Location attribute on a TRACK start tag; returning a string replaces the value. */
 function mapLocations(xml: string, fn: (value: string, quote: string) => string | null): string {
-  return xml.replace(TRACK_TAG_RE, (tag) =>
-    tag.replace(ATTR_RE, (whole, ws: string, name: string, eq: string, quoted: string) => {
+  // A hand-written scan rather than one regex over the file. The regex was
+  // quadratic on a tag that never closes: every `<TRACK ` ran to the end of the
+  // file looking for its `>`, and half a megabyte of garbled XML froze the tab
+  // for most of a minute. This reads each character once.
+  let out = "";
+  let copied = 0;
+  let at = 0;
+  for (;;) {
+    const start = xml.indexOf("<TRACK", at);
+    if (start < 0) break;
+    const tagNameEnd = start + 6;
+    // `<TRACK` must be the whole element name, not the front of a longer one.
+    if (/[\w.:-]/.test(xml.charAt(tagNameEnd))) {
+      at = tagNameEnd;
+      continue;
+    }
+    // Quote-aware, so a ">" inside an attribute value cannot end the tag early.
+    let end = -1;
+    let quote = 0;
+    for (let i = tagNameEnd; i < xml.length; i++) {
+      const c = xml.charCodeAt(i);
+      if (quote) {
+        if (c === quote) quote = 0;
+      } else if (c === 34 || c === 39) {
+        quote = c;
+      } else if (c === 62) {
+        end = i;
+        break;
+      }
+    }
+    // Never closed: the rest of the file is inside this tag, so there is no
+    // further complete tag to find. Everything from here is left untouched.
+    if (end < 0) break;
+
+    const tag = xml.slice(start, end + 1);
+    const mapped = tag.replace(ATTR_RE, (whole, ws: string, name: string, eq: string, quoted: string) => {
       if (name !== "Location") return whole;
-      const quote = quoted[0];
-      const replaced = fn(quoted.slice(1, -1), quote);
-      return replaced === null ? whole : `${ws}${name}${eq}${quote}${replaced}${quote}`;
-    }),
-  );
+      const quoteChar = quoted[0];
+      const replaced = fn(quoted.slice(1, -1), quoteChar);
+      return replaced === null ? whole : `${ws}${name}${eq}${quoteChar}${replaced}${quoteChar}`;
+    });
+    if (mapped !== tag) {
+      out += xml.slice(copied, start) + mapped;
+      copied = end + 1;
+    }
+    at = end + 1;
+  }
+  return copied === 0 ? xml : out + xml.slice(copied);
 }
 
 export function summariseLocations(xml: string): LocationSummary {

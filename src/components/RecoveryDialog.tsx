@@ -98,7 +98,10 @@ export function RecoveryDialog({ root }: { root: FileSystemDirectoryHandle | nul
     a.href = url;
     a.download = 'recovered-rekordbox.xml';
     a.click();
-    URL.revokeObjectURL(url);
+    // Not at once: Safari and older Firefox can cancel a download whose URL
+    // is revoked before it has started, and this file cannot be regenerated
+    // without doing the work again.
+    setTimeout(() => URL.revokeObjectURL(url), 30_000);
   }
 
   if (!open) {
