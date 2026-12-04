@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef, useMemo, useEffect } from 'react';
+import { memo, useState, useCallback, useRef, useMemo, useEffect } from 'react';
 import { ArrowUp, ArrowDown, GripVertical } from 'lucide-react';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { formatDuration, formatBpm } from '@/lib/rekordbox-parser';
@@ -99,7 +99,7 @@ function ResizeHandle({ onResizeStart }: ResizeHandleProps) {
   );
 }
 
-export function TrackTable({ tracks, sortColumn, sortDirection, onSort, hiddenColumns, onPlay, nowPlayingId }: TrackTableProps) {
+export const TrackTable = memo(function TrackTable({ tracks, sortColumn, sortDirection, onSort, hiddenColumns, onPlay, nowPlayingId }: TrackTableProps) {
   const isMobile = useIsMobile();
 
   // Load widths from localStorage on mount, fallback to defaults
@@ -400,4 +400,4 @@ export function TrackTable({ tracks, sortColumn, sortDirection, onSort, hiddenCo
       </table>
     </div>
   );
-}
+});

@@ -1,9 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pencil } from 'lucide-react';
 import { PlaylistSidebar } from './PlaylistSidebar';
 import { DriveCompatibilityBanner } from './DriveCompatibilityBanner';
 import { TrackTable } from './TrackTable';
 import { PlayerBar } from './PlayerBar';
+import { AUDIO_ACCEPT, addLooseFiles, type LooseAudio } from '@/lib/audio/loose';
+import { tracksFromFolder } from '@/lib/audio/folder-tracks';
+import { createVirtualRoot, isDirectoryInputSupported, looksLikeDirectoryPick } from '@/lib/virtual-fs';
+import { toast } from '@/hooks/use-toast';
 import { useAudition } from '@/hooks/useAudition';
 import { FileBrowser } from './FileBrowser';
 import { SearchBar } from './SearchBar';
@@ -93,7 +97,46 @@ export function LibraryView({
 
   // The queue is whatever is on screen, so next/previous follow the sort and
   // filter the user is actually looking at.
-  const audition = useAudition(rootHandle ?? null, filteredTracks);
+  const [looseAudio, setLooseAudio] = useState<LooseAudio>(() => new Map());
+  const onAddAudio = (files: File[]) => setLooseAudio(previous => addLooseFiles(previous, files));
+  const [musicFolder, setMusicFolder] = useState<FileSystemDirectoryHandle | null>(null);
+  // In the file browser the audio files of the folder on screen are the
+  // queue, so next and previous walk the folder the way they walk a playlist.
+  const fileTracks = useMemo(() => tracksFromFolder(fileEntries, directoryPath), [fileEntries, directoryPath]);
+  const browsing = viewMode === 'files';
+  const audition = useAudition(
+    // Files are addressed from the folder that was opened, so the browser
+    // always plays from it — a separately connected music folder is for
+    // library tracks only.
+    browsing ? rootHandle ?? null : musicFolder ?? rootHandle ?? null,
+    browsing ? fileTracks : filteredTracks,
+    looseAudio
+  );
+  const musicFolderInputRef = useRef<HTMLInputElement>(null);
+  const canConnectFolder = 'showDirectoryPicker' in window || isDirectoryInputSupported();
+  const connectMusicFolder = async () => {
+    if (!('showDirectoryPicker' in window)) {
+      musicFolderInputRef.current?.click();
+      return;
+    }
+    try {
+      setMusicFolder(await window.showDirectoryPicker({ mode: 'read' }));
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') return;
+      toast({
+        title: 'Could not open music folder',
+        description: 'Choose the USB drive or its Contents folder and allow read access.',
+        variant: 'destructive',
+      });
+    }
+  };
+  const audioInputRef = useRef<HTMLInputElement>(null);
+  const [musicPromptDismissed, setMusicPromptDismissed] = useState(false);
+  const needsMusicFolder = canConnectFolder && !rootHandle && !musicFolder &&
+    !musicPromptDismissed && looseAudio.size === 0 && database.tracks.length > 0;
+  const play = audition.play;
+  const playTrack = useCallback((track: Track) => void play(track), [play]);
+
 
   const sidebar = (
     <PlaylistSidebar
@@ -123,6 +166,21 @@ export function LibraryView({
   const content = (
     <div className="flex h-full min-w-0 flex-col overflow-hidden">
       {drive && <DriveCompatibilityBanner drive={drive} />}
+      {needsMusicFolder && (
+        <section
+          aria-label="Connect your USB for playback"
+          className="flex flex-wrap items-center gap-3 border-b border-primary/30 bg-primary/10 px-4 py-3"
+        >
+          <div className="min-w-0 flex-1 basis-48">
+            <h2 className="text-sm font-semibold">Library loaded. Connect your music.</h2>
+            <p className="text-xs text-muted-foreground">
+              Choose the USB drive or its Contents folder once to play your tracks.
+            </p>
+          </div>
+          <Button onClick={() => void connectMusicFolder()}>Choose USB folder</Button>
+          <Button variant="ghost" onClick={() => setMusicPromptDismissed(true)}>Not now</Button>
+        </section>
+      )}
       <header className="flex shrink-0 flex-col gap-2 border-b border-border bg-card px-3 py-2 sm:px-4 sm:py-3">
         <div className="flex items-center gap-2">
           <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -177,7 +235,7 @@ export function LibraryView({
       <main className="min-h-0 flex-1 overflow-hidden" style={{ paddingBottom: 'var(--player-h, 0px)' }}>
         {viewMode === 'library' ? (
           <TrackTable
-            onPlay={(t) => void audition.play(t)}
+            onPlay={playTrack}
             nowPlayingId={audition.track?.id ?? null}
             tracks={filteredTracks}
             sortColumn={sortColumn}
@@ -187,6 +245,15 @@ export function LibraryView({
           />
         ) : (
           <FileBrowser
+            onPlay={(name) => {
+              const track = fileTracks.find((t) => t.title === name);
+              if (track) void audition.play(track);
+            }}
+            nowPlaying={
+              audition.track && fileTracks.some((t) => t.id === audition.track!.id && t.filePath === audition.track!.filePath)
+                ? audition.track.title
+                : null
+            }
             entries={fileEntries}
             path={directoryPath}
             onNavigate={onNavigateToDirectory}
@@ -222,8 +289,39 @@ export function LibraryView({
         </ResizablePanel>
       </ResizablePanelGroup>
 
+      <input
+        ref={musicFolderInputRef}
+        type="file"
+        {...{ webkitdirectory: '', directory: '' }}
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          const files = Array.from(e.target.files ?? []);
+          e.target.value = '';
+          if (!files.length) return;
+          if (looksLikeDirectoryPick(files)) setMusicFolder(createVirtualRoot(files));
+          else onAddAudio(files);
+        }}
+      />
+
+      <input
+        ref={audioInputRef}
+        type="file"
+        multiple
+        accept={AUDIO_ACCEPT}
+        className="hidden"
+        onChange={(e) => {
+          // Copy before clearing: resetting the input empties the live list.
+          const picked = Array.from(e.target.files ?? []);
+          e.target.value = '';
+          if (picked.length > 0) onAddAudio(picked);
+        }}
+      />
+
       <PlayerBar
         {...audition}
+        onConnectFolder={canConnectFolder ? () => void connectMusicFolder() : undefined}
+        onAddAudio={() => audioInputRef.current?.click()}
         onToggle={() => void audition.toggle()}
         onSeek={audition.seek}
         onNext={audition.next}

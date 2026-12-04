@@ -89,6 +89,7 @@ function Preview() {
         track={track}
         playing={playing}
         loading={false}
+        needsAudio={false}
         position={position}
         duration={track.duration}
         error={null}

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { extensionOf, REKORDBOX_FORMATS } from './formats';
+import { extensionOf, REKORDBOX_FORMATS, unsupportedMessage } from './formats';
 
 describe('extensionOf', () => {
   it('reads the extension, case-insensitively', () => {
@@ -70,5 +70,21 @@ describe('formatFor', () => {
     expect(formatFor('/a/b.aiff').playback).toBe('decode');
     expect(formatFor('/a/b.wav').playback).toBe('native');
     expect(formatFor('/a/b.m4a').playback).toBe('unsupported');
+  });
+});
+
+describe('an .m4a that fails although the browser plays AAC', () => {
+  // Found by playing a real ALAC file: the old message hedged between two
+  // formats when the browser had already ruled one of them out.
+  it('is named as Apple Lossless, without hedging', () => {
+    const message = unsupportedMessage({ extension: 'm4a', label: 'AAC/ALAC', playback: 'native' });
+    expect(message).toContain('Apple Lossless (ALAC)');
+    expect(message).toContain('will play on a CDJ');
+    expect(message).not.toContain('if this is AAC');
+  });
+
+  it('still explains both possibilities when the browser has no AAC at all', () => {
+    const message = unsupportedMessage({ extension: 'm4a', label: 'AAC/ALAC', playback: 'unsupported' });
+    expect(message).toContain('if this is AAC');
   });
 });
