@@ -1,8 +1,9 @@
-import { Folder, File, ArrowUp } from 'lucide-react';
+import { Folder, File, ArrowUp, Music, Volume2 } from 'lucide-react';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Button } from '@/components/ui/button';
 import { formatFileSize } from '@/lib/rekordbox-parser';
+import { isAudioFileName } from '@/lib/audio/folder-tracks';
 import type { FileEntry } from '@/types/rekordbox';
 
 interface FileBrowserProps {
@@ -10,9 +11,13 @@ interface FileBrowserProps {
   path: string[];
   onNavigate: (handle: FileSystemDirectoryHandle, name: string) => void;
   onNavigateUp: () => void;
+  /** Play an audio file in the folder on screen, by name. */
+  onPlay?: (name: string) => void;
+  /** Name of the file playing now, if it is in this folder. */
+  nowPlaying?: string | null;
 }
 
-export function FileBrowser({ entries, path, onNavigate, onNavigateUp }: FileBrowserProps) {
+export function FileBrowser({ entries, path, onNavigate, onNavigateUp, onPlay, nowPlaying }: FileBrowserProps) {
   const canGoUp = path.length > 1;
 
   return (
@@ -53,7 +58,7 @@ export function FileBrowser({ entries, path, onNavigate, onNavigateUp }: FileBro
             {entries.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={2} className="py-8 text-center text-muted-foreground">
-                  Empty folder
+                  This folder is empty.
                 </TableCell>
               </TableRow>
             ) : (
@@ -64,6 +69,10 @@ export function FileBrowser({ entries, path, onNavigate, onNavigateUp }: FileBro
                   onClick={() => {
                     if (entry.isDirectory) {
                       onNavigate(entry.handle as FileSystemDirectoryHandle, entry.name);
+                    } else if (onPlay && isAudioFileName(entry.name)) {
+                      // One click, on a phone or a desktop: there is nothing
+                      // else a click on a song could mean here.
+                      onPlay(entry.name);
                     }
                   }}
                 >
@@ -71,10 +80,14 @@ export function FileBrowser({ entries, path, onNavigate, onNavigateUp }: FileBro
                     <div className="flex items-center gap-2">
                       {entry.isDirectory ? (
                         <Folder className="h-4 w-4 text-primary" />
+                      ) : nowPlaying === entry.name ? (
+                        <Volume2 className="h-4 w-4 text-primary" aria-label="Playing" />
+                      ) : onPlay && isAudioFileName(entry.name) ? (
+                        <Music className="h-4 w-4 text-primary/70" />
                       ) : (
                         <File className="h-4 w-4 text-muted-foreground" />
                       )}
-                      <span className={entry.isDirectory ? 'font-medium' : ''}>
+                      <span className={entry.isDirectory ? 'font-medium' : nowPlaying === entry.name ? 'font-medium text-primary' : ''}>
                         {entry.name}
                       </span>
                     </div>

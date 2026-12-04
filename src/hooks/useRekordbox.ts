@@ -221,7 +221,81 @@ export function useRekordbox() {
     }
   }, [toast]);
 
+  // Any folder at all, with no rekordbox library needed: straight to the file
+  // browser, where audio files play. The same one hidden directory input serves
+  // this and the library route, so a flag records which was asked for — set by
+  // both callers, because a cancelled pick fires no event to clear it.
+  const browseOnlyRef = useRef(false);
+  const browseFilesInputRef = useRef<HTMLInputElement>(null);
+
+  const openFilesOnly = useCallback(async (handle: FileSystemDirectoryHandle) => {
+    setRootHandle(handle);
+    setCurrentDirectory(handle);
+    setDirectoryPath([handle.name]);
+    setSelectedPlaylist(null);
+    setFileEntries(await listDirectory(handle));
+    setStatus({
+      type: 'valid',
+      database: { tracks: [], playlists: [] },
+      libraries: { hasLegacy: false, hasPlus: false },
+      filesOnly: true,
+    });
+  }, []);
+
+  const failToOpen = useCallback((error: unknown) => {
+    if (error instanceof Error && error.name === 'AbortError') {
+      setStatus({ type: 'idle' });
+      return;
+    }
+    setStatus({
+      type: 'error',
+      message:
+        'That folder could not be opened. Nothing in it was changed. Check the drive is still connected, then try again.',
+    });
+  }, []);
+
+  const browseFolder = useCallback(async () => {
+    if ('showDirectoryPicker' in window) {
+      try {
+        await openFilesOnly(await window.showDirectoryPicker({ mode: 'read' }));
+      } catch (error) {
+        failToOpen(error);
+      }
+      return;
+    }
+    if (isDirectoryInputSupported() && folderInputRef.current) {
+      browseOnlyRef.current = true;
+      folderInputRef.current.click();
+      return;
+    }
+    // No way to pick a folder at all (older iPhones): pick the tracks instead.
+    browseFilesInputRef.current?.click();
+  }, [openFilesOnly, failToOpen]);
+
+  const handleBrowseFilesInput = useCallback(async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const picked = Array.from(event.target.files ?? []);
+    event.target.value = '';
+    if (picked.length === 0) return;
+    try {
+      // Loose files simply become the contents of the root.
+      await openFilesOnly(createVirtualRoot(picked));
+    } catch (error) {
+      failToOpen(error);
+    }
+  }, [openFilesOnly, failToOpen]);
+
+  /** The folder already open turned out not to hold a library. Browse it anyway. */
+  const browseCurrentFolder = useCallback(async () => {
+    if (!rootHandle) return;
+    try {
+      await openFilesOnly(rootHandle);
+    } catch (error) {
+      failToOpen(error);
+    }
+  }, [rootHandle, openFilesOnly, failToOpen]);
+
   const selectFolder = useCallback(async () => {
+    browseOnlyRef.current = false;
     if ('showDirectoryPicker' in window) {
       await openFolder(() => window.showDirectoryPicker({ mode: 'read' }));
       return;
@@ -359,6 +433,17 @@ export function useRekordbox() {
     const picked = Array.from(event.target.files ?? []);
     event.target.value = '';
     if (picked.length === 0) return;
+    if (browseOnlyRef.current) {
+      browseOnlyRef.current = false;
+      // Loose files (a phone that cannot pick a folder) simply become the
+      // contents of the root, so they can be browsed and played the same way.
+      try {
+        await openFilesOnly(createVirtualRoot(picked));
+      } catch (error) {
+        failToOpen(error);
+      }
+      return;
+    }
     // A browser that ignores `webkitdirectory` answers with plain files. Those
     // carry no folder structure, so they go down the single-file route.
     if (!looksLikeDirectoryPick(picked)) {
@@ -366,7 +451,7 @@ export function useRekordbox() {
       return;
     }
     await openFolder(async () => createVirtualRoot(picked));
-  }, [loadFromFiles, openFolder]);
+  }, [loadFromFiles, openFolder, openFilesOnly, failToOpen]);
 
   const triggerFileInput = useCallback(() => {
     fileInputRef.current?.click();
@@ -579,6 +664,10 @@ export function useRekordbox() {
     triggerFileInput,
     folderInputRef,
     handleFolderInput,
+    browseFolder,
+    browseCurrentFolder,
+    browseFilesInputRef,
+    handleBrowseFilesInput,
     looseAudio,
     addAudioFiles
   };

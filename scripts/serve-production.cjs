@@ -6,7 +6,7 @@
 // Check the player against this, not against the preview server.
 //
 //   npm run build && node scripts/serve-production.cjs "$PWD/dist" "$PWD/vercel.json"
-//   -> http://127.0.0.1:4173
+//   -> http://127.0.0.1:4173   (a different port may be given as a third argument)
 const http = require('http'), fs = require('fs'), path = require('path');
 const root = process.argv[2], cfg = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
 const headers = Object.fromEntries((cfg.headers || []).flatMap(h => h.headers.map(x => [x.key, x.value])));
@@ -16,4 +16,4 @@ http.createServer((req, res) => {
   if (!p.startsWith(root) || !fs.existsSync(p) || fs.statSync(p).isDirectory()) p = path.join(root, 'index.html');
   res.writeHead(200, { ...headers, 'content-type': types[path.extname(p)] || 'application/octet-stream' });
   fs.createReadStream(p).pipe(res);
-}).listen(4173, '127.0.0.1');
+}).listen(Number(process.argv[4] || 4173), '127.0.0.1');

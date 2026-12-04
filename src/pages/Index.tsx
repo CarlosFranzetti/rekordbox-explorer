@@ -26,6 +26,10 @@ const Index = () => {
     triggerFileInput,
     folderInputRef,
     handleFolderInput,
+    browseFolder,
+    browseCurrentFolder,
+    browseFilesInputRef,
+    handleBrowseFilesInput,
     looseAudio,
     addAudioFiles,
     rootHandle
@@ -38,6 +42,7 @@ const Index = () => {
         database={status.database}
         libraries={status.libraries}
         drive={status.drive}
+        filesOnly={status.filesOnly}
         rootHandle={rootHandle}
         looseAudio={looseAudio}
         onAddAudio={addAudioFiles}
@@ -71,6 +76,10 @@ const Index = () => {
       onFileInput={handleFileInput}
       folderInputRef={folderInputRef}
       onFolderInput={handleFolderInput}
+      onBrowseFolder={browseFolder}
+      browseFilesInputRef={browseFilesInputRef}
+      onBrowseFilesInput={handleBrowseFilesInput}
+      onBrowseCurrentFolder={rootHandle ? browseCurrentFolder : undefined}
     />
   );
 };

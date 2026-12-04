@@ -53,7 +53,14 @@ export interface DriveReport {
 export type USBStatus = 
   | { type: 'idle' }
   | { type: 'loading' }
-  | { type: 'valid'; database: RekordboxDatabase; libraries: LibraryPresence; drive?: DriveReport }
+  | {
+      type: 'valid';
+      database: RekordboxDatabase;
+      libraries: LibraryPresence;
+      drive?: DriveReport;
+      /** A plain folder opened for browsing and playing. There is no rekordbox library in it. */
+      filesOnly?: boolean;
+    }
   | { type: 'partial'; message: string; libraries?: LibraryPresence; drive?: DriveReport }
   | { type: 'invalid'; message: string }
   | { type: 'error'; message: string };
