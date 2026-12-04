@@ -71,12 +71,22 @@ both libraries can live on the same stick.
 
 ## Auditioning tracks
 
+For library browsing and playback in one step, choose **Open USB library & music**
+and select the USB drive itself. The app automatically looks in
+`PIONEER/rekordbox/export.pdb` and reads audio from that same drive. This requires
+browser support for folder selection; no second audio permission picker is needed.
+
 Double-click a row (single tap on a phone) and it plays from the stick. The queue is
 whatever is on screen, so skip forward and back follow your current sort and filter.
 
-Where only `export.pdb` could be opened, the player says so, names the file it needs, and
-offers **Add audio**. Files are matched to tracks by name, and the track starts the moment
-its file arrives.
+If you opened only `export.pdb`, the library immediately prompts you to **Choose USB folder**.
+Select the USB drive or its `Contents` folder once, before playing any tracks. If you skip
+this step, **Connect music folder** remains available in the player. The selected track starts automatically,
+and subsequent tracks play from that folder without individual file picks. The database
+contains metadata, not audio, so the browser needs access to the music folder.
+
+Browsers without folder access still offer **Add audio**. Those files are matched to tracks
+by name, and the selected track starts as soon as its file arrives.
 
 | Format | Plays? |
 |---|---|

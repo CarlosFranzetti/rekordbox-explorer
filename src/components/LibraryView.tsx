@@ -12,7 +12,8 @@ import { useSettings } from '@/hooks/useSettings';
 import { useToast } from '@/hooks/use-toast';
 import { exportTracksToPdf } from '@/lib/pdf-export';
 import { DriveCompatibilityBanner } from './DriveCompatibilityBanner';
-import { AUDIO_ACCEPT, type LooseAudio } from '@/lib/audio/loose';
+import { createVirtualRoot, isDirectoryInputSupported, looksLikeDirectoryPick } from '@/lib/virtual-fs';
+import { AUDIO_ACCEPT, findLoose, type LooseAudio } from '@/lib/audio/loose';
 import type { RekordboxDatabase, Playlist, Track, ViewMode, SortColumn, SortDirection, FileEntry, LibraryPresence, DriveReport } from '@/types/rekordbox';
 
 interface LibraryViewProps {
@@ -100,8 +101,30 @@ export function LibraryView({
 
   // The queue is whatever is on screen, so next/previous follow the sort and
   // filter the user is actually looking at.
-  const audition = useAudition(rootHandle ?? null, filteredTracks, looseAudio);
+  const [musicFolder, setMusicFolder] = useState<FileSystemDirectoryHandle | null>(null);
+  const audition = useAudition(musicFolder ?? rootHandle ?? null, filteredTracks, looseAudio);
+  const musicFolderInputRef = useRef<HTMLInputElement>(null);
+  const canConnectFolder = 'showDirectoryPicker' in window || isDirectoryInputSupported();
+  const connectMusicFolder = async () => {
+    if (!('showDirectoryPicker' in window)) {
+      musicFolderInputRef.current?.click();
+      return;
+    }
+    try {
+      setMusicFolder(await window.showDirectoryPicker({ mode: 'read' }));
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') return;
+      toast({
+        title: 'Could not open music folder',
+        description: 'Choose the USB drive or its Contents folder and allow read access.',
+        variant: 'destructive',
+      });
+    }
+  };
   const audioInputRef = useRef<HTMLInputElement>(null);
+  const [musicPromptDismissed, setMusicPromptDismissed] = useState(false);
+  const needsMusicFolder = canConnectFolder && !rootHandle && !musicFolder &&
+    !musicPromptDismissed && database.tracks.some((track) => !findLoose(looseAudio, track.filePath));
 
   return (
     <div className="h-screen bg-background">
@@ -131,6 +154,21 @@ export function LibraryView({
         <ResizablePanel defaultSize={76} minSize={60} className="min-w-0">
           <div className="flex h-full flex-col overflow-hidden">
             {drive && <DriveCompatibilityBanner drive={drive} />}
+            {needsMusicFolder && (
+              <section
+                aria-label="Connect your USB for playback"
+                className="flex flex-wrap items-center gap-3 border-b border-primary/30 bg-primary/10 px-4 py-3"
+              >
+                <div className="min-w-0 flex-1 basis-48">
+                  <h2 className="text-sm font-semibold">Library loaded. Connect your music.</h2>
+                  <p className="text-xs text-muted-foreground">
+                    Choose the USB drive or its Contents folder once to play your tracks.
+                  </p>
+                </div>
+                <Button onClick={() => void connectMusicFolder()}>Choose USB folder</Button>
+                <Button variant="ghost" onClick={() => setMusicPromptDismissed(true)}>Not now</Button>
+              </section>
+            )}
             <header className="flex items-center justify-between border-b border-border bg-card px-4 py-3">
               <div className="flex min-w-0 items-center gap-4">
                 <h1 className="truncate text-lg font-semibold text-foreground">
@@ -184,6 +222,21 @@ export function LibraryView({
         </ResizablePanel>
       </ResizablePanelGroup>
 
+      <input
+        ref={musicFolderInputRef}
+        type="file"
+        {...{ webkitdirectory: '', directory: '' }}
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          const files = Array.from(e.target.files ?? []);
+          e.target.value = '';
+          if (!files.length) return;
+          if (looksLikeDirectoryPick(files)) setMusicFolder(createVirtualRoot(files));
+          else onAddAudio?.(files);
+        }}
+      />
+
       {onAddAudio && (
         <input
           ref={audioInputRef}
@@ -202,6 +255,7 @@ export function LibraryView({
 
       <PlayerBar
         {...audition}
+        onConnectFolder={canConnectFolder ? () => void connectMusicFolder() : undefined}
         onAddAudio={onAddAudio ? () => audioInputRef.current?.click() : undefined}
         onToggle={() => void audition.toggle()}
         onSeek={audition.seek}

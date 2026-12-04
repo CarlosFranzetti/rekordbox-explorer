@@ -18,6 +18,27 @@ const nfc = (s: string) => s.normalize('NFC');
 /** FAT32/exFAT are case-insensitive; the real API inherits that from the OS. */
 const fold = (s: string) => nfc(s).toLowerCase();
 
+// Folder inputs already supply the files. Keep them tied to their selected root
+// so a failed database lookup can use their original picker paths.
+const pickedFiles = new WeakMap<FileSystemDirectoryHandle, Map<string, File[]>>();
+
+export function matchPickedTrack(root: FileSystemDirectoryHandle, parts: string[]): File | null {
+  const [contents, artist] = parts.map(fold);
+  if (contents !== 'contents' || parts.length < 3) return null;
+  const candidates = pickedFiles.get(root)?.get(fold(parts[parts.length - 1])) ?? [];
+  const suffix = '/' + parts.slice(1).map(fold).join('/');
+  const exact = candidates.filter(file => ('/' + fold(file.webkitRelativePath)).endsWith(suffix));
+  if (exact.length) return exact.length === 1 ? exact[0] : null;
+
+  // Album folder spelling can differ from the database. Only relax that
+  // component if Contents/artist and the complete filename still identify one file.
+  const sameArtist = candidates.filter(file => {
+    const path = fold(file.webkitRelativePath).split('/');
+    return path.slice(-4, -2).join('/') === `contents/${artist}`;
+  });
+  return sameArtist.length === 1 ? sameArtist[0] : null;
+}
+
 /** Directory inputs exist where `webkitdirectory` is a property of the element. */
 export function isDirectoryInputSupported(): boolean {
   return typeof document !== 'undefined' && 'webkitdirectory' in document.createElement('input');
@@ -139,6 +160,7 @@ class VirtualDirectoryHandle {
 export function createVirtualRoot(files: ArrayLike<File>): FileSystemDirectoryHandle {
   let rootName = '';
   const root = newDir('');
+  const byName = new Map<string, File[]>();
 
   for (let i = 0; i < files.length; i++) {
     const file = files[i];
@@ -151,6 +173,11 @@ export function createVirtualRoot(files: ArrayLike<File>): FileSystemDirectoryHa
     }
     const leaf = parts.pop();
     if (!leaf) continue;
+
+    const filename = fold(leaf);
+    const matches = byName.get(filename);
+    if (matches) matches.push(file);
+    else byName.set(filename, [file]);
 
     let dir = root;
     for (const part of parts) {
@@ -172,5 +199,7 @@ export function createVirtualRoot(files: ArrayLike<File>): FileSystemDirectoryHa
   }
 
   root.name = rootName || 'USB';
-  return new VirtualDirectoryHandle(root) as unknown as FileSystemDirectoryHandle;
+  const handle = new VirtualDirectoryHandle(root) as unknown as FileSystemDirectoryHandle;
+  pickedFiles.set(handle, byName);
+  return handle;
 }
