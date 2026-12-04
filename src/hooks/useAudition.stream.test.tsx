@@ -123,3 +123,33 @@ it('a newer play() cancels the older stream', async () => {
   // Only one stream ever scheduled a first chunk.
   expect(FakeCtx.last.starts.filter((s) => s.first === 0).length).toBe(1);
 });
+
+it('allows a fresh Play gesture when the audio context never resumes', async () => {
+  class SuspendedCtx extends FakeCtx {
+    state = 'suspended';
+    resume = vi.fn()
+      .mockImplementationOnce(() => {
+        vi.useFakeTimers();
+        return new Promise<void>(() => {});
+      })
+      .mockImplementation(async () => { this.state = 'running'; });
+  }
+  vi.stubGlobal('AudioContext', SuspendedCtx);
+  const loose = new Map([['long.aiff', makeAiff()]]);
+  let player!: ReturnType<typeof useAudition>;
+  function Harness() { player = useAudition(null, [track], loose); return null; }
+  render(<Harness />);
+  try {
+    await act(async () => { await player.play(track); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    expect(player.loading).toBe(false);
+    expect(player.error).toContain('Press Play');
+    expect(FakeCtx.last.starts).toHaveLength(0);
+  } finally {
+    vi.useRealTimers();
+  }
+  await act(async () => { await player.toggle(); });
+  await settle();
+  expect(player.playing).toBe(true);
+  expect(player.error).toBeNull();
+});

@@ -40,6 +40,27 @@ const TOP_UP_MS = 500;
 /** Slack between "now" and the first sample, so it is never scheduled in the past. */
 const START_LEAD_SECONDS = 0.03;
 
+// A removed USB or a browser waiting for user activation can leave these
+// promises pending forever. Bound each operation, including later chunk reads.
+const AUDIO_TIMEOUT_MS = 15_000;
+
+async function bounded<T>(operation: Promise<T>, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      operation,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), AUDIO_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const READ_TIMEOUT = 'The USB did not respond. Check the connection and press Play to retry.';
+const PLAY_TIMEOUT = 'Playback did not start. Press Play to retry.';
+
 /** One streamed decode in flight or paused. Everything the scheduler needs. */
 interface Stream {
   file: File;
@@ -139,9 +160,14 @@ export function useAudition(
     haltStream();
     streamRef.current = null;
     if (audioRef.current) {
+      audioRef.current.onerror = null;
+      audioRef.current.onloadedmetadata = null;
+      audioRef.current.ontimeupdate = null;
+      audioRef.current.onended = null;
       audioRef.current.pause();
       audioRef.current.removeAttribute('src');
       audioRef.current.load();
+      audioRef.current = null;
     }
     if (objectUrlRef.current) {
       URL.revokeObjectURL(objectUrlRef.current);
@@ -170,6 +196,35 @@ export function useAudition(
       rafRef.current = null;
     };
   }, [playing, bufferRun]);
+
+  // Native audio can run out of bytes after play() has already resolved.
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!playing || !audio || streamRef.current) return;
+    const gen = genRef.current;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const clear = () => {
+      clearTimeout(timer);
+      timer = undefined;
+    };
+    const waiting = () => {
+      if (timer !== undefined) return;
+      timer = setTimeout(() => {
+        if (genRef.current !== gen || audio.paused || audio.ended) return;
+        audio.pause();
+        setPlaying(false);
+        setError(READ_TIMEOUT);
+      }, AUDIO_TIMEOUT_MS);
+    };
+    audio.addEventListener('waiting', waiting);
+    audio.addEventListener('playing', clear);
+    if (audio.readyState < HTMLMediaElement.HAVE_FUTURE_DATA && !audio.paused) waiting();
+    return () => {
+      clear();
+      audio.removeEventListener('waiting', waiting);
+      audio.removeEventListener('playing', clear);
+    };
+  }, [playing, track]);
 
   useEffect(() => teardown, [teardown]);
 
@@ -204,21 +259,16 @@ export function useAudition(
           const want = Math.round((st.chunks === 0 ? FIRST_CHUNK_SECONDS : CHUNK_SECONDS) * rate);
           const n = Math.min(want, layout.frames - st.readFrame);
           const from = layout.dataOffset + st.readFrame * layout.frameBytes;
-          const bytes = await readRange(st.file, from, from + n * layout.frameBytes);
+          const bytes = await bounded(readRange(st.file, from, from + n * layout.frameBytes), READ_TIMEOUT);
           if (genRef.current !== gen) return;
           const got = Math.floor(bytes.length / layout.frameBytes);
           if (got <= 0) {
-            // The file ended early or was unplugged. Treat what was played as the whole.
-            st.readFrame = layout.frames;
-            if (st.nodes.size === 0) throw new Error('This track could not be read from the drive.');
-            break;
+            throw new Error('This track could not be read from the drive. Check the USB connection.');
           }
           const planar = decodePcmChunk(bytes, layout);
           const buffer = ctx.createBuffer(layout.channels, got, rate);
           for (let c = 0; c < layout.channels; c++) buffer.getChannelData(c).set(planar[c]);
 
-          if (ctx.state === 'suspended') await ctx.resume();
-          if (genRef.current !== gen) return;
 
           // Re-anchor on the first chunk, and after an underrun (a slow drive
           // let the queue run dry), so a late chunk starts now, not in the past.
@@ -256,6 +306,7 @@ export function useAudition(
         }
       } catch (err) {
         if (genRef.current === gen) {
+          st.resumeFrame = Math.floor(frameNow(st));
           haltStream();
           setError(err instanceof Error ? err.message : 'That track could not be played.');
           setPlaying(false);
@@ -280,9 +331,23 @@ export function useAudition(
       st.pumpingGen = null;
       st.resumeFrame = st.readFrame;
       // Start the context inside the user's gesture where possible.
-      if (st.ctx.state === 'suspended') void st.ctx.resume().catch(() => {});
-      st.timer = setInterval(() => void pump(st, gen), TOP_UP_MS);
-      void pump(st, gen);
+      setLoading(true);
+      setPlaying(false);
+      setError(null);
+      const begin = () => {
+        if (genRef.current !== gen) return;
+        st.timer = setInterval(() => void pump(st, gen), TOP_UP_MS);
+        void pump(st, gen);
+      };
+      if (st.ctx.state === 'suspended') {
+        void bounded(st.ctx.resume(), PLAY_TIMEOUT).then(begin, () => {
+          if (genRef.current !== gen) return;
+          setLoading(false);
+          setError(PLAY_TIMEOUT);
+        });
+      } else {
+        begin();
+      }
     },
     [haltStream, pump]
   );
@@ -315,7 +380,7 @@ export function useAudition(
    */
   const startDecoded = useCallback(
     async (file: File, gen: number): Promise<boolean> => {
-      const layout = await probePcmBlob(file);
+      const layout = await bounded(probePcmBlob(file), READ_TIMEOUT);
       if (genRef.current !== gen) return true;
       if (!layout) return false;
       const st: Stream = {
@@ -344,6 +409,7 @@ export function useAudition(
     async (next: Track) => {
       teardown();
       const gen = genRef.current;
+      setPlaying(false);
       setTrack(next);
       setError(null);
       setNeedsAudio(false);
@@ -358,7 +424,7 @@ export function useAudition(
         let file = findLoose(loose, next.filePath);
         if (root) {
           try {
-            file = await fileAtPath(root, next.filePath);
+            file = await bounded(fileAtPath(root, next.filePath), READ_TIMEOUT);
           } catch (lookupError) {
             // An explicitly supplied file can still recover an unavailable USB.
             if (!file) throw lookupError;
@@ -400,31 +466,41 @@ export function useAudition(
 
         const url = URL.createObjectURL(file);
         objectUrlRef.current = url;
-        const audio = audioRef.current ?? new Audio();
+        const audio = new Audio();
         audioRef.current = audio;
         audio.src = url;
         audio.onloadedmetadata = () => setDuration(audio.duration || next.duration || 0);
         audio.ontimeupdate = () => setPosition(audio.currentTime);
         audio.onended = () => setPlaying(false);
+        let decoding = false;
         audio.onerror = () => {
           // Native playback was advertised and still failed — an unusual
           // variant of a format the browser nominally supports, such as a
           // 32-bit float WAV. Fall back to streaming it rather than giving up.
-          if (genRef.current !== gen) return;
+          if (genRef.current !== gen || decoding) return;
+          decoding = true;
+          setPlaying(false);
+          setLoading(true);
           void (async () => {
             try {
               if (!(await startDecoded(file, gen))) throw new Error('no decoder');
               if (genRef.current === gen) setError(null);
-            } catch {
+            } catch (error) {
               if (genRef.current !== gen) return;
-              setError(unsupportedMessage(format));
+              setError(error instanceof Error && error.message === READ_TIMEOUT ? READ_TIMEOUT : unsupportedMessage(format));
               setPlaying(false);
               setLoading(false);
             }
           })();
         };
-        await audio.play();
-        if (genRef.current !== gen) return;
+        try {
+          await bounded(audio.play(), PLAY_TIMEOUT);
+        } catch (err) {
+          if (decoding || genRef.current !== gen) return;
+          audio.pause();
+          throw err;
+        }
+        if (decoding || genRef.current !== gen) return;
         setPlaying(true);
         setLoading(false);
       } catch (err) {
@@ -453,7 +529,7 @@ export function useAudition(
   }, [loose, needsAudio, track, play]);
 
   const toggle = useCallback(async () => {
-    if (!track) return;
+    if (!track || loading) return;
     const st = streamRef.current;
     if (st) {
       if (playing) {
@@ -470,15 +546,21 @@ export function useAudition(
       return;
     }
     const audio = audioRef.current;
-    if (!audio) return;
+    if (!audio || audio.error) return play(track);
     if (playing) {
       audio.pause();
       setPlaying(false);
     } else {
+      const gen = genRef.current;
+      setLoading(true);
+      setError(null);
       try {
-        await audio.play();
+        await bounded(audio.play(), PLAY_TIMEOUT);
+        if (genRef.current !== gen) return;
         setPlaying(true);
       } catch (err) {
+        if (genRef.current !== gen) return;
+        audio.pause();
         // A second press while the first is still starting interrupts it;
         // that is the user changing their mind, not a failure. Anything else
         // used to vanish as an unhandled rejection, leaving a bar that
@@ -489,9 +571,11 @@ export function useAudition(
           'The browser would not resume this track. Close the player and start the track again; ' +
             'if it still will not play, the drive may have been disconnected.'
         );
+      } finally {
+        if (genRef.current === gen) setLoading(false);
       }
     }
-  }, [track, playing, haltStream, startStreamAt]);
+  }, [track, loading, playing, play, haltStream, startStreamAt]);
 
   const seek = useCallback(
     (seconds: number) => {
@@ -523,6 +607,7 @@ export function useAudition(
   const stop = useCallback(() => {
     teardown();
     setTrack(null);
+    setLoading(false);
     setPlaying(false);
     setPosition(0);
     setDuration(0);
