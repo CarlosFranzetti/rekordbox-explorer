@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { useRekordbox } from '@/hooks/useRekordbox';
 import { LandingScreen } from '@/components/LandingScreen';
 import { LibraryView } from '@/components/LibraryView';
@@ -35,6 +36,11 @@ const Index = () => {
     rootHandle
   } = useRekordbox();
 
+  // The same array until the list really changes. A fresh one on every render
+  // made the table redraw, and jump back to its top, whenever anything else
+  // in the app changed — adding an audio file, for one.
+  const filteredTracks = useMemo(() => getFilteredTracks(), [getFilteredTracks]);
+
   // Show library view when database is loaded
   if (status.type === 'valid') {
     return (
@@ -53,7 +59,7 @@ const Index = () => {
         sortColumn={sortColumn}
         sortDirection={sortDirection}
         onSort={handleSort}
-        filteredTracks={getFilteredTracks()}
+        filteredTracks={filteredTracks}
         fileEntries={fileEntries}
         directoryPath={directoryPath}
         onNavigateToDirectory={navigateToDirectory}

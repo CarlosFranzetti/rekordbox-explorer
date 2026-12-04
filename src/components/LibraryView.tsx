@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useDeferredValue, useState, useEffect, useMemo, useRef } from 'react';
 import { FileDown } from 'lucide-react';
 import { PlaylistSidebar } from './PlaylistSidebar';
 import { TrackTable } from './TrackTable';
@@ -136,6 +136,12 @@ export function LibraryView({
       });
     }
   };
+  // The table lags a keystroke behind on purpose: the search box stays
+  // responsive and the rows are redrawn when React has a moment.
+  const tableTracks = useDeferredValue(filteredTracks);
+  // Stable, so the memoised table is not redrawn on every position tick.
+  const play = audition.play;
+  const playTrack = useCallback((track: Track) => void play(track), [play]);
   const audioInputRef = useRef<HTMLInputElement>(null);
   const [musicPromptDismissed, setMusicPromptDismissed] = useState(false);
   const needsMusicFolder = canConnectFolder && !rootHandle && !musicFolder &&
@@ -226,9 +232,9 @@ export function LibraryView({
                 </div>
               ) : viewMode === 'library' ? (
                 <TrackTable
-                  onPlay={(t) => void audition.play(t)}
+                  onPlay={playTrack}
                   nowPlayingId={audition.track?.id ?? null}
-                  tracks={filteredTracks}
+                  tracks={tableTracks}
                   sortColumn={sortColumn}
                   sortDirection={sortDirection}
                   onSort={onSort}

@@ -1,9 +1,14 @@
-import { useState, useCallback, useRef, useMemo, useEffect } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp, ArrowDown, GripVertical } from 'lucide-react';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { formatDuration, formatBpm } from '@/lib/rekordbox-parser';
 import type { Track, SortColumn, SortDirection } from '@/types/rekordbox';
 import { useIsMobile } from '@/hooks/use-mobile';
+
+/** Below this many rows the whole table is drawn, as it always was. */
+const WINDOW_THRESHOLD = 300;
+/** Rows kept drawn above and below the screen, so a fast scroll does not flash blank. */
+const WINDOW_OVERSCAN = 30;
 
 const COLUMN_WIDTHS_KEY = 'rekordbox-column-widths';
 const COLUMN_ORDER_KEY = 'rekordbox-column-order';
@@ -99,8 +104,58 @@ function ResizeHandle({ onResizeStart }: ResizeHandleProps) {
   );
 }
 
-export function TrackTable({ tracks, sortColumn, sortDirection, onSort, hiddenColumns, onPlay, nowPlayingId }: TrackTableProps) {
+/**
+ * Memoised, because the view above it re-renders many times a second while a
+ * track plays — the position readout ticks on every animation frame — and this
+ * table can hold twenty thousand rows. Nothing about a tick changes a row, so
+ * with stable props the table is skipped entirely.
+ */
+export const TrackTable = memo(function TrackTable({ tracks, sortColumn, sortDirection, onSort, hiddenColumns, onPlay, nowPlayingId }: TrackTableProps) {
   const isMobile = useIsMobile();
+
+  // Only the rows on screen are drawn. A 20,000-track library used to put
+  // 20,000 rows in the document: four seconds to open, and every keystroke in
+  // the search box redrew all of them. Rows are one line high and all the same,
+  // so the rest are stood in for by two spacer rows of the right height and the
+  // scrollbar behaves exactly as before. Small tables are left alone.
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [rowHeight, setRowHeight] = useState(37);
+  const [viewport, setViewport] = useState({ top: 0, height: 900 });
+  const windowed = tracks.length > WINDOW_THRESHOLD;
+
+  const measure = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    // No layout (a test environment, or a hidden tab) reports zero; keep the
+    // generous default rather than drawing nothing.
+    const height = el.clientHeight || 900;
+    setViewport((v) => (v.top === el.scrollTop && v.height === height ? v : { top: el.scrollTop, height }));
+    const row = el.querySelector<HTMLElement>('tbody tr[data-row]');
+    const measured = row?.getBoundingClientRect().height ?? 0;
+    // The row height follows the font-size setting, so it is measured.
+    if (measured > 8) setRowHeight((h) => (Math.abs(h - measured) < 0.5 ? h : measured));
+  }, []);
+
+  useEffect(() => {
+    if (!windowed) return;
+    measure();
+    const el = scrollRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [windowed, measure, tracks]);
+
+  // A new list (another playlist, a search) starts from its top.
+  useEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [tracks]);
+
+  const first = windowed ? Math.max(0, Math.floor(viewport.top / rowHeight) - WINDOW_OVERSCAN) : 0;
+  const last = windowed
+    ? Math.min(tracks.length, Math.ceil((viewport.top + viewport.height) / rowHeight) + WINDOW_OVERSCAN)
+    : tracks.length;
+  const visibleTracks = windowed ? tracks.slice(first, last) : tracks;
 
   // Load widths from localStorage on mount, fallback to defaults. The defaults
   // sit underneath so a column added after the widths were saved still has one.
@@ -231,8 +286,9 @@ export function TrackTable({ tracks, sortColumn, sortDirection, onSort, hiddenCo
   );
 
   return (
-    <div className="h-full overflow-auto">
+    <div ref={scrollRef} onScroll={windowed ? measure : undefined} className="h-full overflow-auto">
       <table
+        aria-rowcount={tracks.length + 1}
         className="w-full caption-bottom text-sm table-fixed"
         style={{ minWidth: totalWidth }}
       >
@@ -283,9 +339,16 @@ export function TrackTable({ tracks, sortColumn, sortDirection, onSort, hiddenCo
         </TableHeader>
 
         <TableBody>
-          {tracks.map((track, index) => (
+          {first > 0 && (
+            <tr aria-hidden="true" style={{ height: first * rowHeight }}>
+              <td colSpan={activeColumns.length} />
+            </tr>
+          )}
+          {visibleTracks.map((track, offset) => (
             <TableRow
-              key={track.id || index}
+              key={track.id || first + offset}
+              data-row
+              aria-rowindex={first + offset + 2}
               onDoubleClick={() => onPlay?.(track)}
               // Double-click on a pointer, single tap on touch: a single click
               // would fight text selection on desktop, and a double tap is not
@@ -394,8 +457,13 @@ export function TrackTable({ tracks, sortColumn, sortDirection, onSort, hiddenCo
               })}
             </TableRow>
           ))}
+          {last < tracks.length && (
+            <tr aria-hidden="true" style={{ height: (tracks.length - last) * rowHeight }}>
+              <td colSpan={activeColumns.length} />
+            </tr>
+          )}
         </TableBody>
       </table>
     </div>
   );
-}
+});
