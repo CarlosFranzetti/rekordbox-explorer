@@ -11,8 +11,8 @@ This app has no server, no accounts and no secrets. Two things matter:
 2. **Writes are destructive by nature.** The worst realistic outcome is a lost library, not
    a compromised machine — so the safety work lives in `src/lib/usb/`, not here.
 
-> **Which branch this describes.** `main` is the read-only viewer; `for-later` adds the
-> playlist editor. Sections below that cover writing, exporting or the device registry
+> **Which branch this describes.** `main` is the viewer, which also makes and restores
+> backups of `export.pdb` on the drive; `for-later` adds the playlist editor. Sections below that cover writing, exporting or the device registry
 > apply to **`for-later` only** and are labelled. Everything unlabelled is true of both.
 
 ## Parser hardening
@@ -81,8 +81,14 @@ not belong in the client bundle.
 
 ## Permissions
 
-**`main` never asks for write access at all** — it opens drives `mode: 'read'` and has no
-`createWritable` call anywhere.
+**`main` opens drives `mode: 'read'` unless automatic backups are switched on**, in which case
+the picker asks for `readwrite` once. Otherwise it asks only when a button in Backups is pressed.
+`createWritable` is called in one file, `src/lib/usb/fs.ts`, and only by `src/lib/usb/backup.ts`:
+it writes inside `RBXPLORER_BACKUPS/`, `PIONEER/rekordbox/RBXPLORER_SAFETY/`, the recovery note
+at the drive root, and — on a confirmed restore — `PIONEER/rekordbox/export.pdb` and
+`exportExt.pdb`. It deletes only inside the two backup folders (plus, when a restore fails verification on a
+drive that had no such file before, the file that restore had just created), and refuses snapshot names that
+are paths or manifests that name any other file. `src/lib/recovery/` stays read-only.
 
 On **`for-later`**, drives are still picked read-only and write permission is requested only
 when the user first tries to save. Declining leaves the drive untouched.
@@ -91,7 +97,7 @@ when the user first tries to save. Declining leaves the drive untouched.
 
 Open a GitHub issue. If it involves data loss on **`for-later`**, include the drive's
 `WHATTODOIFTHISWENTTOSHIT.txt` and the `backup.json` from the relevant snapshot — those
-carry sizes and checksums and make the failure diagnosable. (`main` writes nothing to your
-drive, so it cannot cause data loss.)
+carry sizes and checksums and make the failure diagnosable. (`main` writes to a drive only for
+backups and an explicit restore; both are checksummed and the restore snapshots first.)
 
 Please do not include your actual `export.pdb`; it contains your file paths.

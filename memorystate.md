@@ -8,7 +8,7 @@ behind it — what was tried before it worked, the exact failure shape of the dr
 recovered, the beliefs that turned out wrong — lives in [`memory.md`](memory.md). Read that
 when something here looks arbitrary and you want to know why.
 
-**Updated:** 2026-12-01 · **Live version:** 0.2.x (viewer) · **Parked version:** 0.3.0 (editor)
+**Updated:** 2026-12-04 · **Live version:** 0.2.x (viewer) · **Parked version:** 0.3.0 (editor)
 
 ---
 
@@ -21,14 +21,15 @@ when something here looks arbitrary and you want to know why.
 | **`for-later`** | The full playlist-**editor** release, parked and unmerged, kept in step with every `main` feature above |
 | **PR #9** | Merged, then rolled back. History intact. |
 
-Both branches build clean and pass their suites — `main` 180 tests, `for-later` 276.
+Both branches build clean and pass their suites — `main` 322 tests (2026-12-04), `for-later` 276.
 Everything added since the rollback is now live.
 
 **`main` is ahead of `for-later` as of 2026-12-01.** The crash screen and boot screen
 (§1h) are on both. Four things landed on `main` only and are *not yet ported*: the player
 working outside Chrome (§1i), the XML relocation tool (§1j), the parser no longer dropping
 tracks over one implausible field (§1k), and the landing-screen feedback link. Porting
-them is roadmap P2.
+them is roadmap P2. As of 2026-12-04 `main` also has on-drive backups and restore (§1l),
+ported from `for-later` and hardened there first; the hardening should flow back.
 
 ### How we got here
 
@@ -515,6 +516,164 @@ word. Found by accident, when a test fixture with a bad tempo loaded one track s
 Now the implausible field is blanked and the track kept. This is the §2 rule — degrade,
 do not throw — applied to a place nobody had looked. `for-later` uses a different parser
 and needs the same audit.
+
+---
+
+## 1l. Backups and restore reached `main` (2026-12-04)
+
+The owner asked for: *always back up the USB library on the USB, multiple backups, and a way to
+recover if something goes wonky.* The vault from `for-later` (`src/lib/usb/`) was **ported, not
+rewritten**; the PDB writer, `commit.ts`, the playlist editor and the device registry stay parked.
+
+What `main` writes to a drive now, and only then: when **automatic backups are on** or a button
+in **Backups** is pressed — `RBXPLORER_BACKUPS/`, `PIONEER/rekordbox/RBXPLORER_SAFETY/`,
+`WHATTODOIFTHISWENTTOSHIT.txt`, and on a confirmed **Restore** the two library files. Every
+place that said "this build only reads the drive" was changed (`App.tsx` crash reassurance,
+`index.html` boot text, README, PRIVACY, SECURITY, CONTRIBUTING, CLAUDE.md, the recovery note,
+`RecoveryDialog` wording). `src/lib/recovery/` is untouched and still strictly read-only.
+
+Decisions, with reasons:
+
+- **`autoBackup` is OFF by default** and is the one setting that changes how the picker opens
+  (`readwrite`, one prompt, in the click that opens the folder). It is a shared store in
+  `useSettings` because the picker code and the settings panel are different components.
+- **A snapshot is skipped if *any* verified snapshot equals the live hashes**, not just the
+  newest. The brief said "newest"; comparing against all is stricter and also covers a library
+  put back by a restore, which equals an *older* snapshot. Either way rotation cannot be driven
+  by repeated opens. A snapshot that matches but fails verification does not count.
+- **No rotation on doubt** (`assessPdb` not `ok`, no tracks, under half the last backup's
+  tracks): the snapshot is still taken — it may be the evidence — but older ones are kept, up to
+  a hard ceiling of 20, after which the automatic backup is skipped with a message.
+- **Restore cancels if the pre-restore snapshot cannot be made** (the editor build only warned).
+  The one exception is a drive with no library files, where there is nothing to save.
+- **`writeFileBytes` aborts a failed write instead of closing it.** The ported code closed the
+  stream in its error path, which commits the half-written swap file over the original.
+- **Unplugged is not "no backups".** A pulled drive and a missing folder are both
+  `NotFoundError`; `isDriveReachable()` disambiguates in `listBackups`, `createBackup` and the
+  auto-backup path.
+- **Only `export.pdb` / `exportExt.pdb` are ever restored**, and snapshot ids that are paths are
+  refused, because the manifest lives on a drive the app does not control.
+- A restore reloads the library through the same folder handle (`reloadLibrary`) so the screen
+  matches the drive; the dialog is also on the error screen so a library that will not open can
+  still be restored.
+
+Verified in headless Chromium against an Origin Private File System directory (real
+`createWritable`), behind the production CSP: back up now → both vaults hold a verified copy;
+reopen unchanged with auto on → no new snapshot; changed → exactly one; restore → byte-identical
+with a pre-restore snapshot; a corrupted snapshot → refused, live file untouched. **Not** tested
+on a removable drive. `backup.test.ts` and friends are in `trd.md` §7.
+
+---
+
+## 1m. Browse and play any folder — no rekordbox needed (`main`, 2026-12-04)
+
+The file browser could list files but not play them, and was only reachable once a
+rekordbox database had loaded; a plain folder of music ended at "Not a Rekordbox USB".
+
+- **The landing screen offers "Browse and play any music folder"**, and the not-a-library
+  state offers "Browse and play these files anyway" instead of a dead end.
+- **There is no second player.** `src/lib/audio/folder-tracks.ts` turns the audio files of
+  the folder on screen into `Track`s whose `filePath` is their path from the opened
+  folder, with negative ids. The existing hook does the rest: both engines, seeking, the
+  same messages. The folder on screen is the queue.
+- **`status.filesOnly`** marks a library-less folder; `LibraryView` opens on the browser.
+- Three routes in: the File System Access picker, a directory input (Firefox, Safari), and
+  — where no folder can be picked at all, older iPhones — a plain multi-file input whose
+  files become the contents of a virtual root.
+- One hidden directory input serves both this and the library route, so a ref records
+  which was asked for. It is set by **both** callers, because a cancelled pick fires no
+  event that could clear it.
+
+## 1n. A review of `main`, and what it found (2026-12-04)
+
+A read-only review by a second engineer, each finding with a failing input. Fixed the same
+day unless noted:
+
+- **The SQLite walker had no limits.** A page pointing at itself overflowed the stack; an
+  interior page listing one child a thousand times turned 16 KB into a million rows; a
+  record claiming 300 MB allocated it. Each page is now visited once per walk and a record
+  cannot be longer than its file. The key is public, so such a file is trivial to make.
+- **A playlist whose folder row was missing vanished with everything in it.** Shown at the
+  top level now; an undecodable name becomes "Untitled"; children are in player order.
+- **The XML scan was quadratic** on tags that never close — 560 KB took 43 s. Linear now.
+- A PDB table listed many times was walked once per listing; one unreadable page ended
+  the walk of its table; a broken `exportExt.pdb` refused a good library.
+- The per-row `console.error` calls in the parser are gone. A damaged file printed
+  millions, and the console was the slowest part of the parse.
+- **`main` had no parser tests**, which is how these survived. `rekordbox-parser.test.ts`
+  now exists, on the fixture builder brought over from `for-later`
+  (`src/test/fixtures/pdb-fixture.ts`, written independently of the parser).
+
+**Not fixed, on purpose:** `react-router` 6 has open advisories whose fix is a major
+version; only `/` and `*` are routed, so the exposure is small — roadmap P2. PDF export
+uses jsPDF's built-in fonts, so Cyrillic, CJK and some Latin letters print wrongly —
+roadmap P2. The remaining `npm audit` items are test tooling that never ships.
+
+## 1o. Twenty thousand tracks (`main`, 2026-12-04)
+
+Measured in a real browser on a synthetic 20,000-track library:
+
+| | before | after |
+|---|---|---|
+| opening the library | 3.8 s | 0.2 s |
+| frames per second while a track plays | 3 | 60 |
+| typing 15 characters in search | 6.0 s | 0.1 s |
+
+Two causes. **The position readout ticks on every animation frame, and each tick redrew
+the whole table** — `useAudition` lives in `LibraryView`. `TrackTable` is now `memo`ised
+and given stable props; the track list is memoised in `Index.tsx`, because a fresh array
+on every render also made the table jump to its top whenever anything else changed.
+**And all 20,000 rows were in the document.** Only the rows near the screen are drawn,
+with two spacer rows keeping the scrollbar as it was. The row height is measured, since
+it follows the font-size setting. Tables under 300 rows are drawn in full, as before.
+
+The cost: the browser's own find-in-page cannot see rows that are not drawn. The search
+box can.
+
+## 1p. Test under the production headers (2026-12-04)
+
+`vite preview` sends no Content-Security-Policy. Every audio format played there while
+native playback was blocked in production, because the policy had no `media-src blob:` —
+`default-src 'self'` covers media, and the player hands `<audio>` a blob URL. The owner
+found and fixed it from a real device; the tests here could not have.
+
+`scripts/serve-production.cjs` serves `dist/` with the headers from `vercel.json`. Browser
+checks of the player go through it. Parallel agents each need their own port (third
+argument): two of them shared one, and one spent a while testing the other's build.
+
+## 1q. Decoded audio starts at once (`main`, 2026-12-04)
+
+AIFF and the WAV variants a browser refuses used to be read **whole**, decoded whole, and
+only then played: seconds of silence for a 100 MB file off a USB stick, and about three
+times the file's size in memory.
+
+Now `src/lib/audio/pcm-stream.ts` reads the header alone to find where the samples are,
+and `useAudition` reads about one second, starts it, then keeps 15–20 seconds scheduled
+ahead in five-second pieces. Each piece's start time is computed from its **frame index**,
+not the clock, so the pieces are contiguous to the sample. Seeking stops what is scheduled
+and reads from the new byte offset.
+
+Measured on a 10-minute 24-bit AIFF (159 MB), local disk, three runs each:
+
+| | before | after |
+|---|---|---|
+| double-click to sound scheduled | about 1.4 s | about 0.09 s |
+| memory after four seconds | 368 MB | 23 MB |
+
+A real USB stick is slower to read than the disk this was measured on, so the old path
+was worse than this shows and the new one barely changes.
+
+- The audio context is created at the **file's own sample rate**, so pieces are not
+  resampled one at a time; if the browser refuses the rate it falls back and resamples.
+- A generation counter drops every stale async step. Rapid double-clicks through six
+  tracks end on the last one with no stale error; closing during a load starts nothing.
+- `decodeAiff` and `decodeWav` are now thin wrappers over the same layer, and a test
+  checks that decoding in pieces gives exactly the samples that decoding whole does.
+
+Verified in a browser under the production headers: all fourteen playable formats on
+desktop and phone profiles, pause, resume, running to the end, and seeking in the large
+file. **Not verified by ear** — the schedule is contiguous, which is not the same as
+somebody listening for a click — and not on a physically slow stick.
 
 ---
 

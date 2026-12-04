@@ -14,14 +14,16 @@ Two branches, and **which one you are on changes everything**:
 
 | Branch | Contents | Deployed |
 |---|---|---|
-| **`main`** (this one) | The stable **viewer**. `src/lib/rekordbox-parser.ts` + components. | ✅ Yes |
-| **`for-later`** | The **editor** release: `lib/pdb/`, `lib/usb/`, `lib/export/`, playlist editor, backups, device registry, recovery, the audition player, 276 tests. | ⏸️ Rolled back |
+| **`main`** (this one) | The stable **viewer**, plus on-drive **backups and restore** (`src/lib/usb/`, §Backups below). `src/lib/rekordbox-parser.ts` + components. | ✅ Yes |
+| **`for-later`** | The **editor** release: `lib/pdb/`, `lib/usb/` (incl. `commit.ts`), `lib/export/`, playlist editor, backups, device registry, recovery, the audition player, 276 tests. | ⏸️ Rolled back |
 
 The editor was deployed and rolled back after production issues that were never
 diagnosed. Do not re-land it without working through P0 in `roadmap.md`.
 
-**Branch rule:** write path, editor, backups, device registry → **`for-later`**.
-Low-risk viewer work and docs → **`main`**.
+**Branch rule:** the playlist write path (PDB writer, `commit.ts`), editor, device registry →
+**`for-later`**. Low-risk viewer work, docs, and the backup vault + restore → **`main`**.
+`src/lib/usb/{fs,backup,recovery-note}.ts` were ported from `for-later` and hardened on `main`;
+port fixes back, do not let them drift.
 
 Deployment: pushes to `main` auto-promote to production again. Instant Rollback pinned
 the alias for a long stretch after the rollback — builds went `READY` and changed nothing
@@ -45,12 +47,19 @@ jsPDF · react-qr-code · Vitest. **No backend.**
 | `src/components/AppErrorBoundary.tsx` | Crash screen. The static boot screen in `index.html` covers what it cannot. |
 | `src/components/RelocateXmlDialog.tsx` · `src/lib/xml-relocate.ts` | Re-root track locations in a rekordbox XML |
 | `src/lib/virtual-fs.ts` | Read-only directory handle over a directory input — Firefox, Safari |
+| `src/lib/audio/folder-tracks.ts` | Turns a folder's audio files into playable tracks — browse and play without rekordbox |
+| `scripts/serve-production.cjs` | Serves `dist/` with the production headers. Check the player against this, never `vite preview`. |
 | `src/lib/audio/loose.ts` | Audio picked file by file, matched to tracks by name — phones |
 | `src/lib/rekordbox-parser.ts` | Binary `.pdb` parser — the core engine |
 | `src/lib/pdf-export.ts` | PDF generation |
 | `src/lib/audio/formats.ts` | Runtime codec probe — native, decode, or unsupported |
-| `src/lib/audio/aiff.ts` · `wav.ts` | Hand-written PCM decoders for what Chrome refuses |
+| `src/lib/audio/pcm-stream.ts` | Finds the samples from the header alone and decodes any slice of them — what lets a large AIFF start at once |
+| `src/lib/audio/aiff.ts` · `wav.ts` | Hand-written PCM decoders for what Chrome refuses, built on `pcm-stream.ts` |
 | `src/lib/recovery/` | Damaged-drive recovery — read-only, XML out |
+| `src/lib/usb/fs.ts` · `backup.ts` · `auto-backup.ts` · `recovery-note.ts` | On-drive backup vaults, restore, the "back up when opened?" decision, the note at the drive root |
+| `src/components/backup/BackupsDialog.tsx` | The Backups window — also reachable from the error screen when the library will not open |
+| `src/lib/zip.ts` | Stored-only ZIP writer for "Download as .zip" |
+| `src/test/fixtures/memory-fs.ts` | In-memory File System Access API with fault injection (full drive, unplugged, corrupt writes) |
 | `src/hooks/useRekordbox.ts` | Loading, File System Access API, state |
 | `src/hooks/useAudition.ts` | Playback state, two engines, the play queue |
 | `src/hooks/useSettings.ts` | localStorage preferences |
@@ -73,7 +82,9 @@ builds `index.html`, so it never ships.
 
 - **File System Access API** for folders (Chrome/Edge/Opera). Firefox and desktop Safari
   get the whole drive through a directory input wrapped by `virtual-fs.ts`. iOS gets
-  `export.pdb` on its own, plus audio added by hand. All three are read-only.
+  `export.pdb` on its own, plus audio added by hand. Those three are read-only, so backups
+  are unavailable there; `canWriteToDirectory()` feature-tests the handle (never the user
+  agent) and the Backups window says why and names Chrome or Edge on a computer.
 - **Themes** are CSS variables in `src/index.css`: `dark`, `midnight`, `light` (sepia),
   `arctic`. Primary is `hsl(200 100% 50%)` = `#00AAFF`.
 - **Icons** in `public/` are the hard-drive-in-a-circle mark, all local. The originals
@@ -97,6 +108,36 @@ Six invariants, each enforced by a test. Do not break them:
 6. Malformed input never hangs or throws out of the parser.
 
 Only playlist tables (types 7 and 8) are ever written.
+
+## Backups (`src/lib/usb/`, `main`)
+
+The only things this build writes to a drive, and only when automatic backups are on or a
+button in Backups is pressed: `RBXPLORER_BACKUPS/` and `PIONEER/rekordbox/RBXPLORER_SAFETY/`
+(every snapshot twice), `WHATTODOIFTHISWENTTOSHIT.txt` at the root, and — on a confirmed
+Restore — `PIONEER/rekordbox/export.pdb` / `exportExt.pdb`. If you add a write anywhere else,
+you must update `App.tsx`, `index.html`, README, PRIVACY, SECURITY and the recovery note, or
+the app is lying to a DJ. Each rule below has a test in `backup.test.ts` / `auto-backup.test.ts`:
+
+- **Every copy is re-read and SHA-256 verified** before it counts; an unverified or partial
+  snapshot is removed again. The manifest is a convenience — listing scans directories.
+- **Rotation deletes only after a new snapshot verifies**, never the one just made, never the
+  backup being restored or the pre-restore snapshot. Deletion happens only inside the two vaults
+  (snapshot names that are paths are refused) — the single exception is the half-written library
+  file a failed restore had itself just created.
+- **Restore order:** verify the chosen snapshot, snapshot the current files (cancel if that
+  fails), write, read back, and roll back from the pre-restore snapshot if any read-back fails.
+  A damaged backup never overwrites a good library. Only `export.pdb`/`exportExt.pdb` can be
+  restored; a manifest naming anything else is refused.
+- **`writeFileBytes` aborts, never closes, a failed write** — closing would commit the half
+  file over the original, which defeats `createWritable()`'s atomic swap.
+- **Automatic backups (`autoBackup`, default OFF)** run after the library is on screen and can
+  only produce a toast. A snapshot is skipped if *any* verified snapshot already equals the live
+  hashes (not just the newest: a restored library equals an older one), so the history is never
+  churned. On any doubt (file not `ok` per `assessPdb`, no tracks, under half the last backup's
+  track count) the snapshot is still taken but **nothing is rotated out**, and at the 20-backup
+  ceiling it is skipped instead.
+- A missing folder and an unplugged drive are both `NotFoundError`; `isDriveReachable()` tells
+  them apart before the UI says "no backups".
 
 ## Recovery (`src/lib/recovery/`)
 
@@ -124,6 +165,10 @@ codecs does not, and both return the same empty string from `canPlayType`. A
 hardcoded list is wrong on somebody's machine and the failure mode is silence.
 `formats.ts` resolves each file to `native`, `decode` or `unsupported`.
 
+- **Decoded audio is streamed, never read whole.** About a second is read and started,
+  then 15–20 seconds are kept scheduled ahead. Start times come from frame counts, not
+  the clock. Do not go back to `file.arrayBuffer()` on the whole file: on a USB stick that
+  is seconds of silence and three times the file in memory. `memorystate.md` §1q.
 - **Chrome cannot play AIFF at all** — not via `<audio>`, not via `decodeAudioData` —
   and Chrome is the only browser with the File System Access API this app needs. Most
   of a vinyl-leaning library is AIFF, so `aiff.ts` decodes it directly. Do not delete
@@ -139,6 +184,9 @@ hardcoded list is wrong on somebody's machine and the failure mode is silence.
   phone did nothing at all. Pinned by `PlayerBar.test.tsx`.
 - Loose files match tracks by name, **NFC-normalised and case-folded**. Drop either and an
   accented title silently never plays.
+- **Check the player under the production CSP** (`scripts/serve-production.cjs`). The preview
+  server sends none; native playback was once blocked in production while every local
+  check passed.
 - **Check the player on a phone profile, not just in tests.** And run headless browser
   checks with `LANG=C.UTF-8`, or non-ASCII filenames fail for reasons unrelated to the app.
 - The bar publishes `--player-h`, measured to the bottom of the viewport, and the track
@@ -157,11 +205,19 @@ which drops the byte order mark.
 
 ## Crash handling
 
-`AppErrorBoundary` is on both branches and takes its reassurance as a prop. `main` may say
-the drive is untouched; **`for-later` may not** — the editor writes, so it says what
-protects an interrupted save instead. Errors before React mounts are covered by the
+`AppErrorBoundary` is on both branches and takes its reassurance as a prop. **Neither branch
+may say the drive is only read** — `main` writes backups and restores, `for-later` also
+writes playlists — so each says what protects an interrupted write instead (`DRIVE_PROTECTION`
+in `src/App.tsx`). The boot screen in `index.html` may say nothing was written, because it
+only shows before any code has run. Errors before React mounts are covered by the
 static boot screen inside `#root` in `index.html`; do not move it out of `#root`, React
 replacing it is the whole mechanism.
+
+## Large libraries
+
+`TrackTable` is memoised and draws only the rows near the screen. Keep its props stable —
+an inline callback or a freshly built array on each render brings back a full redraw sixty
+times a second while a track plays. `memorystate.md` §1o has the numbers.
 
 ## Writing for users
 
