@@ -78,6 +78,10 @@ export function useAudition(
   const [duration, setDuration] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [needsAudio, setNeedsAudio] = useState(false);
+  // Bumped every time a decoded buffer starts. `playing` alone cannot restart
+  // the position clock: going from one playing track straight to a decoded one
+  // leaves it `true` throughout, and the readout sat frozen at 0:00.
+  const [bufferRun, setBufferRun] = useState(0);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const objectUrlRef = useRef<string | null>(null);
@@ -137,7 +141,7 @@ export function useAudition(
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
     };
-  }, [playing]);
+  }, [playing, bufferRun]);
 
   useEffect(() => teardown, [teardown]);
 
@@ -162,6 +166,7 @@ export function useAudition(
     startedAtRef.current = ctx.currentTime - seconds;
     offsetRef.current = seconds;
     setPlaying(true);
+    setBufferRun((n) => n + 1);
   }, [stopBufferSource]);
 
   const play = useCallback(

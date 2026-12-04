@@ -93,6 +93,15 @@ export function formatFor(path: string): FormatInfo {
  * limitation, and the track will load on a CDJ perfectly well.
  */
 export function unsupportedMessage(info: FormatInfo): string {
+  // The browser said it plays AAC and this .m4a still failed. The only other
+  // thing rekordbox puts in that container is Apple Lossless, so say so plainly
+  // instead of hedging between two formats.
+  if ((info.extension === 'm4a' || info.extension === 'mp4') && info.playback === 'native') {
+    return (
+      'This is an Apple Lossless (ALAC) file, which no browser can preview. The track itself ' +
+      'is fine and will play on a CDJ.'
+    );
+  }
   if (info.extension === 'm4a' || info.extension === 'mp4' || info.extension === 'aac') {
     return (
       `This browser cannot preview ${info.label} files. The track itself is fine and will play ` +
