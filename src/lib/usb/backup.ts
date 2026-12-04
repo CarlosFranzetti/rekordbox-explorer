@@ -1,0 +1,800 @@
+/**
+ * On-USB backup vaults.
+ *
+ * DESIGN RULES (the reason this file exists at all)
+ *
+ *  1. Two vaults, two directory trees. Every snapshot is written to BOTH
+ *     `/RBXPLORER_BACKUPS` and `/PIONEER/rekordbox/RBXPLORER_SAFETY`. Deleting
+ *     or corrupting one folder cannot take the history with it.
+ *
+ *  2. Nothing is trusted until it is read back. Every copied file is re-read
+ *     from the drive and SHA-256'd against the source. A snapshot that fails
+ *     verification is not counted, and a write that depends on it is aborted.
+ *
+ *  3. The manifest is a convenience, never a dependency. Listing works by
+ *     scanning directories, so a lost or corrupt `manifest.json` costs you
+ *     nothing. Each snapshot self-describes via its own `backup.json`.
+ *
+ *  4. Rotation deletes only after a successful new snapshot exists, and never
+ *     drops the last surviving copy of anything.
+ *
+ *  5. A restore verifies its source first, snapshots what is on the drive now,
+ *     reads every restored file back, and puts the previous files back if that
+ *     read-back fails. A damaged backup never overwrites a good library.
+ *
+ * Everything this module writes lives in the two vault folders, the recovery
+ * note at the drive root, and - on an explicit Restore - the database files in
+ * PIONEER/rekordbox. It deletes only inside the two vault folders.
+ */
+
+import { APP_VERSION, BACKUP_FORMAT_VERSION } from '@/lib/version';
+import {
+  UsbAccessError,
+  classifyDriveError,
+  DRIVE_GONE_MESSAGE,
+  describeDriveError,
+  getDirectory,
+  isDriveReachable,
+  listDirectoryNames,
+  readFileBytes,
+  readTextFile,
+  removeEntry,
+  sha256Hex,
+  timestampSlug,
+  writeFileBytes,
+  writeTextFile,
+} from './fs';
+import { RECOVERY_NOTE_FILENAME, buildRecoveryNote } from './recovery-note';
+
+export const DATABASE_DIR = ['PIONEER', 'rekordbox'];
+export const DATABASE_FILES = ['export.pdb', 'exportExt.pdb'] as const;
+
+export const PRIMARY_VAULT_PATH = ['RBXPLORER_BACKUPS'];
+export const MIRROR_VAULT_PATH = ['PIONEER', 'rekordbox', 'RBXPLORER_SAFETY'];
+
+export const VAULTS = [
+  { id: 'primary' as const, path: PRIMARY_VAULT_PATH, label: 'Primary (drive root)' },
+  { id: 'mirror' as const, path: MIRROR_VAULT_PATH, label: 'Mirror (inside PIONEER)' },
+];
+
+export type VaultId = (typeof VAULTS)[number]['id'];
+
+/**
+ * How many backup sets are kept per drive before the oldest is pruned.
+ *
+ * Every set is stored twice — once in each vault — so ten sets is twenty copies
+ * of `export.pdb` on the drive. A typical library is a few MB, so that is
+ * comfortably affordable; a very large one on a nearly-full drive is the case
+ * to watch, which is why the limit stays adjustable.
+ */
+export const DEFAULT_BACKUP_LIMIT = 10;
+export const MIN_BACKUP_LIMIT = 3;
+export const MAX_BACKUP_LIMIT = 20;
+
+const SET_MANIFEST_FILE = 'backup.json';
+const VAULT_INDEX_FILE = 'manifest.json';
+
+/**
+ * `pre-write` is only ever found on drives touched by the parked editor build;
+ * this build never makes one, but it must still list and restore it.
+ */
+export type BackupReason = 'manual' | 'pre-write' | 'pre-restore' | 'first-open';
+
+export const BACKUP_REASON_LABEL: Record<BackupReason, string> = {
+  manual: 'Backed up by hand',
+  'pre-write': 'Before a playlist write (editor build)',
+  'pre-restore': 'Saved before a restore',
+  'first-open': 'Automatic, when the drive was opened',
+};
+
+export interface BackupFileRecord {
+  name: string;
+  size: number;
+  sha256: string;
+}
+
+export interface BackupSet {
+  id: string;
+  createdAt: string;
+  reason: BackupReason;
+  label?: string;
+  files: BackupFileRecord[];
+  stats?: { tracks?: number; playlists?: number };
+  appVersion: string;
+  formatVersion: number;
+}
+
+export interface StoredBackup extends BackupSet {
+  /** Which vaults actually hold a readable copy of this snapshot. */
+  vaults: VaultId[];
+}
+
+export interface BackupHealth {
+  /** Snapshots present and readable in at least one vault. */
+  sets: StoredBackup[];
+  /** Snapshots that exist in only one vault — still usable, worth flagging. */
+  singleCopyIds: string[];
+  /** Problems worth surfacing but not worth blocking on. */
+  warnings: string[];
+}
+
+function isDatabaseFileName(name: unknown): name is (typeof DATABASE_FILES)[number] {
+  return typeof name === 'string' && (DATABASE_FILES as readonly string[]).includes(name);
+}
+
+/** Snapshot ids are folder names we generated; refuse anything that is a path. */
+function assertSafeId(id: string): void {
+  if (!id || id === '.' || id === '..' || /[\\/]/.test(id)) {
+    throw new UsbAccessError(`"${id}" is not a backup name`);
+  }
+}
+
+function isBackupSet(value: unknown): value is BackupSet {
+  if (typeof value !== 'object' || value === null) return false;
+  const set = value as Partial<BackupSet>;
+  return (
+    typeof set.id === 'string' &&
+    typeof set.createdAt === 'string' &&
+    Array.isArray(set.files) &&
+    set.files.length > 0 &&
+    set.files.every(
+      (f) =>
+        // Only the two database files are ever backed up or restored. A manifest
+        // naming anything else is not one of ours, and restoring from it could
+        // overwrite an unrelated file in PIONEER/rekordbox.
+        isDatabaseFileName(f?.name) &&
+        typeof f?.size === 'number' &&
+        typeof f?.sha256 === 'string'
+    )
+  );
+}
+
+/* ------------------------------------------------------------------ reading */
+
+async function readVaultSets(
+  root: FileSystemDirectoryHandle,
+  vaultPath: string[]
+): Promise<{ sets: BackupSet[]; warnings: string[] }> {
+  const warnings: string[] = [];
+  const vault = await getDirectory(root, vaultPath);
+  if (!vault) return { sets: [], warnings };
+
+  const sets: BackupSet[] = [];
+  for (const entry of await listDirectoryNames(vault)) {
+    if (entry.kind !== 'directory') continue;
+
+    const setDir = await getDirectory(vault, [entry.name]);
+    if (!setDir) continue;
+
+    const raw = await readTextFile(setDir, SET_MANIFEST_FILE);
+    if (raw === null) {
+      warnings.push(`Snapshot "${entry.name}" has no ${SET_MANIFEST_FILE} and was skipped.`);
+      continue;
+    }
+
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (!isBackupSet(parsed)) {
+        warnings.push(`Snapshot "${entry.name}" has an unreadable manifest.`);
+        continue;
+      }
+      sets.push({ ...parsed, id: entry.name });
+    } catch {
+      warnings.push(`Snapshot "${entry.name}" has a corrupt manifest.`);
+    }
+  }
+
+  return { sets, warnings };
+}
+
+/** Enumerate every snapshot on the drive, merging both vaults. */
+export async function listBackups(root: FileSystemDirectoryHandle): Promise<BackupHealth> {
+  const merged = new Map<string, StoredBackup>();
+  const warnings: string[] = [];
+
+  for (const vault of VAULTS) {
+    const { sets, warnings: vaultWarnings } = await readVaultSets(root, vault.path);
+    warnings.push(...vaultWarnings.map((w) => `${vault.label}: ${w}`));
+
+    for (const set of sets) {
+      const existing = merged.get(set.id);
+      if (existing) {
+        existing.vaults.push(vault.id);
+      } else {
+        merged.set(set.id, { ...set, vaults: [vault.id] });
+      }
+    }
+  }
+
+  const sets = [...merged.values()].sort((a, b) => b.id.localeCompare(a.id));
+  // "No backups" and "the drive is gone" both look like empty vaults. Tell them
+  // apart, or an unplugged stick reads as "this drive has no safety net".
+  if (sets.length === 0 && !(await isDriveReachable(root))) {
+    throw new UsbAccessError(DRIVE_GONE_MESSAGE);
+  }
+  return {
+    sets,
+    singleCopyIds: sets.filter((s) => s.vaults.length < VAULTS.length).map((s) => s.id),
+    warnings,
+  };
+}
+
+/** Read one file out of a snapshot, preferring the vault that verifies. */
+export async function readBackupFile(
+  root: FileSystemDirectoryHandle,
+  setId: string,
+  fileName: string,
+  expected?: BackupFileRecord
+): Promise<ArrayBuffer | null> {
+  assertSafeId(setId);
+  for (const vault of VAULTS) {
+    const dir = await getDirectory(root, [...vault.path, setId]);
+    if (!dir) continue;
+    const bytes = await readFileBytes(dir, fileName);
+    if (!bytes) continue;
+    if (!expected) return bytes;
+    if (bytes.byteLength === expected.size && (await sha256Hex(bytes)) === expected.sha256) {
+      return bytes;
+    }
+  }
+  return null;
+}
+
+export interface VerificationReport {
+  ok: boolean;
+  checked: { vault: VaultId; file: string; ok: boolean; detail?: string }[];
+}
+
+/** Re-hash every file of a snapshot in every vault that claims to hold it. */
+export async function verifyBackup(
+  root: FileSystemDirectoryHandle,
+  set: StoredBackup
+): Promise<VerificationReport> {
+  const checked: VerificationReport['checked'] = [];
+
+  for (const vaultId of set.vaults) {
+    const vault = VAULTS.find((v) => v.id === vaultId)!;
+    const dir = await getDirectory(root, [...vault.path, set.id]);
+    if (!dir) {
+      checked.push({ vault: vaultId, file: '(folder)', ok: false, detail: 'folder missing' });
+      continue;
+    }
+
+    for (const record of set.files) {
+      const bytes = await readFileBytes(dir, record.name);
+      if (!bytes) {
+        checked.push({ vault: vaultId, file: record.name, ok: false, detail: 'file missing' });
+        continue;
+      }
+      if (bytes.byteLength !== record.size) {
+        checked.push({
+          vault: vaultId,
+          file: record.name,
+          ok: false,
+          detail: `size ${bytes.byteLength}, expected ${record.size}`,
+        });
+        continue;
+      }
+      const hash = await sha256Hex(bytes);
+      checked.push({
+        vault: vaultId,
+        file: record.name,
+        ok: hash === record.sha256,
+        detail: hash === record.sha256 ? undefined : 'checksum mismatch',
+      });
+    }
+  }
+
+  // A snapshot is usable if every file verifies in at least one vault.
+  const ok = set.files.every((record) =>
+    checked.some((c) => c.file === record.name && c.ok)
+  );
+  return { ok, checked };
+}
+
+/**
+ * Guarantee a snapshot folder name nobody is using yet. Timestamps carry
+ * milliseconds, so this only ever fires on genuinely simultaneous writes.
+ */
+async function uniqueBackupId(
+  root: FileSystemDirectoryHandle,
+  candidate: string
+): Promise<string> {
+  const taken = new Set((await listBackups(root)).sets.map((s) => s.id));
+  if (!taken.has(candidate)) return candidate;
+  for (let suffix = 2; suffix < 100; suffix++) {
+    const next = `${candidate}-${suffix}`;
+    if (!taken.has(next)) return next;
+  }
+  throw new UsbAccessError('Could not allocate a unique backup name');
+}
+
+/* ------------------------------------------------------------------ writing */
+
+export interface CreateBackupOptions {
+  reason: BackupReason;
+  label?: string;
+  stats?: { tracks?: number; playlists?: number };
+  limit?: number;
+  /**
+   * false: keep every older snapshot, however many there are. Used when there is
+   * any doubt about the library being backed up, because rotation would
+   * otherwise push out the older copies that may be the only good ones.
+   */
+  prune?: boolean;
+}
+
+export interface CreateBackupResult {
+  set: StoredBackup;
+  /** Vaults that received a fully verified copy. */
+  verifiedVaults: VaultId[];
+  warnings: string[];
+  prunedIds: string[];
+}
+
+/** Remove a half-written snapshot folder from one vault. Never throws. */
+async function discardPartial(
+  root: FileSystemDirectoryHandle,
+  vaultPath: string[],
+  id: string
+): Promise<void> {
+  try {
+    const vaultDir = await getDirectory(root, vaultPath);
+    if (vaultDir) await removeEntry(vaultDir, id, { recursive: true });
+  } catch {
+    // Nothing more can be done; listing ignores a folder with no backup.json.
+  }
+}
+
+/**
+ * Snapshot the live database into both vaults and verify every byte.
+ *
+ * Throws when no vault ends up holding a verified copy - nothing on the drive
+ * outside the vault folders is changed in that case, and any unfinished
+ * snapshot folder is removed again.
+ */
+export async function createBackup(
+  root: FileSystemDirectoryHandle,
+  options: CreateBackupOptions
+): Promise<CreateBackupResult> {
+  const dbDir = await getDirectory(root, DATABASE_DIR);
+  if (!dbDir) {
+    if (!(await isDriveReachable(root))) throw new UsbAccessError(DRIVE_GONE_MESSAGE);
+    throw new UsbAccessError('Could not find PIONEER/rekordbox on this drive');
+  }
+
+  // Gather the live files and their hashes first.
+  const sources: { name: string; bytes: ArrayBuffer; record: BackupFileRecord }[] = [];
+  try {
+    for (const name of DATABASE_FILES) {
+      const bytes = await readFileBytes(dbDir, name);
+      if (!bytes) continue;
+      sources.push({
+        name,
+        bytes,
+        record: { name, size: bytes.byteLength, sha256: await sha256Hex(bytes) },
+      });
+    }
+  } catch (error) {
+    throw new UsbAccessError(
+      `Could not read the library to back it up. ${describeDriveError(error)}`,
+      error
+    );
+  }
+
+  if (sources.length === 0) {
+    throw new UsbAccessError('No rekordbox database found to back up');
+  }
+
+  const createdAt = new Date();
+  const id = await uniqueBackupId(root, `${timestampSlug(createdAt)}_${options.reason}`);
+
+  const set: BackupSet = {
+    id,
+    createdAt: createdAt.toISOString(),
+    reason: options.reason,
+    label: options.label,
+    files: sources.map((s) => s.record),
+    stats: options.stats,
+    appVersion: APP_VERSION,
+    formatVersion: BACKUP_FORMAT_VERSION,
+  };
+
+  const warnings: string[] = [];
+  const verifiedVaults: VaultId[] = [];
+  let firstFailure: unknown = null;
+
+  for (const vault of VAULTS) {
+    try {
+      const setDir = await getDirectory(root, [...vault.path, id], { create: true });
+      if (!setDir) throw new UsbAccessError('vault folder unavailable');
+
+      for (const source of sources) {
+        await writeFileBytes(setDir, source.name, source.bytes);
+      }
+      await writeTextFile(setDir, SET_MANIFEST_FILE, JSON.stringify(set, null, 2));
+
+      // Read back and prove it matches before counting this vault.
+      let allMatch = true;
+      for (const source of sources) {
+        const written = await readFileBytes(setDir, source.name);
+        if (
+          !written ||
+          written.byteLength !== source.record.size ||
+          (await sha256Hex(written)) !== source.record.sha256
+        ) {
+          allMatch = false;
+          warnings.push(`${vault.label}: "${source.name}" did not verify after writing.`);
+          break;
+        }
+      }
+
+      if (allMatch) {
+        verifiedVaults.push(vault.id);
+      } else {
+        // A copy that failed verification must not sit in the vault looking real.
+        await discardPartial(root, vault.path, id);
+      }
+    } catch (error) {
+      firstFailure ??= error;
+      await discardPartial(root, vault.path, id);
+      const kind = classifyDriveError(error);
+      warnings.push(
+        `${vault.label}: backup failed - ${
+          kind === 'other'
+            ? error instanceof Error
+              ? error.message
+              : String(error)
+            : describeDriveError(error)
+        }`
+      );
+      // A drive that has vanished will not answer the second vault either.
+      if (kind === 'unplugged') break;
+    }
+  }
+
+  if (verifiedVaults.length === 0) {
+    const reason =
+      firstFailure && classifyDriveError(firstFailure) !== 'other'
+        ? describeDriveError(firstFailure)
+        : warnings.join(' ');
+    throw new UsbAccessError(
+      `Backup failed in every location, so nothing was changed. ${reason}`.trim(),
+      firstFailure ?? undefined
+    );
+  }
+
+  if (verifiedVaults.length < VAULTS.length) {
+    warnings.push(
+      'Only one of the two backup copies could be written. The snapshot is usable but has no mirror.'
+    );
+  }
+
+  const stored: StoredBackup = { ...set, vaults: verifiedVaults };
+  let prunedIds: string[] = [];
+  try {
+    if (options.prune !== false) {
+      prunedIds = await pruneBackups(root, options.limit ?? DEFAULT_BACKUP_LIMIT, id);
+    }
+    await refreshVaultIndexes(root);
+    await writeRecoveryNote(root);
+  } catch (error) {
+    // The snapshot itself is verified; only the housekeeping around it failed.
+    warnings.push(
+      `The backup is saved and verified, but tidying up afterwards failed. ${describeDriveError(error)}`
+    );
+  }
+
+  return { set: stored, verifiedVaults, warnings, prunedIds };
+}
+
+/**
+ * Delete the oldest snapshots beyond `limit`, never touching the protected ones.
+ * Newest snapshots are kept; only whole snapshot folders inside the two vaults
+ * are ever removed.
+ */
+export async function pruneBackups(
+  root: FileSystemDirectoryHandle,
+  limit: number,
+  protectedIds?: string | string[]
+): Promise<string[]> {
+  const bounded = Math.min(Math.max(limit, MIN_BACKUP_LIMIT), MAX_BACKUP_LIMIT);
+  const protect = new Set(
+    protectedIds === undefined ? [] : Array.isArray(protectedIds) ? protectedIds : [protectedIds]
+  );
+  const { sets } = await listBackups(root);
+
+  const protectedPresent = sets.filter((s) => protect.has(s.id)).length;
+  const doomed = sets
+    .filter((s) => !protect.has(s.id))
+    .slice(Math.max(0, bounded - protectedPresent));
+
+  const removed: string[] = [];
+  for (const set of doomed) {
+    try {
+      await deleteBackup(root, set.id);
+      removed.push(set.id);
+    } catch {
+      // A snapshot we cannot delete is a nuisance, not a failure.
+    }
+  }
+  return removed;
+}
+
+/** Remove one snapshot from both vaults. Touches nothing outside them. */
+export async function deleteBackup(
+  root: FileSystemDirectoryHandle,
+  setId: string
+): Promise<void> {
+  assertSafeId(setId);
+  let removedAny = false;
+  for (const vault of VAULTS) {
+    const vaultDir = await getDirectory(root, vault.path);
+    if (!vaultDir) continue;
+    try {
+      await removeEntry(vaultDir, setId, { recursive: true });
+      removedAny = true;
+    } catch {
+      // Not present in this vault.
+    }
+  }
+  if (!removedAny) throw new UsbAccessError(`Backup "${setId}" was not found on the drive`);
+  try {
+    await refreshVaultIndexes(root);
+  } catch {
+    // Cosmetic.
+  }
+}
+
+export interface RestoreResult {
+  restored: string[];
+  safetySnapshotId: string | null;
+  warnings: string[];
+  prunedIds: string[];
+}
+
+/**
+ * Restore a snapshot over the live database.
+ *
+ * Order of operations, each step a precondition for the next:
+ *   1. Every file of the chosen snapshot is read and its SHA-256 checked, from
+ *      whichever vault holds a good copy. Any failure aborts with nothing
+ *      touched - a damaged backup never overwrites a good library.
+ *   2. The library currently on the drive is snapshotted (and verified). If that
+ *      cannot be done the restore is cancelled, still with nothing touched.
+ *   3. The files are written, then read back and hashed. If any file fails the
+ *      read-back, the previous files are put back from the pre-restore snapshot
+ *      and checked again.
+ */
+export async function restoreBackup(
+  root: FileSystemDirectoryHandle,
+  set: StoredBackup,
+  options: { limit?: number; skipSafetySnapshot?: boolean } = {}
+): Promise<RestoreResult> {
+  assertSafeId(set.id);
+  const warnings: string[] = [];
+
+  // 1. Verify the source before touching anything.
+  const payloads: { name: string; bytes: ArrayBuffer; record: BackupFileRecord }[] = [];
+  for (const record of set.files) {
+    if (!isDatabaseFileName(record.name)) {
+      throw new UsbAccessError(
+        `Backup ${set.id} lists "${record.name}", which is not a rekordbox database file. Restore aborted; nothing was changed.`
+      );
+    }
+    let bytes: ArrayBuffer | null;
+    try {
+      bytes = await readBackupFile(root, set.id, record.name, record);
+    } catch (error) {
+      throw new UsbAccessError(
+        `Could not read backup ${set.id}. Nothing was changed. ${describeDriveError(error)}`,
+        error
+      );
+    }
+    if (!bytes) {
+      throw new UsbAccessError(
+        `"${record.name}" in backup ${set.id} is missing or fails its checksum in both copies. Restore aborted; the library on the drive was not changed.`
+      );
+    }
+    payloads.push({ name: record.name, bytes, record });
+  }
+
+  // 2. Remember and snapshot where we are now, so this is reversible.
+  const dbDir = await getDirectory(root, DATABASE_DIR, { create: true });
+  if (!dbDir) throw new UsbAccessError('Could not open PIONEER/rekordbox for writing');
+
+  const liveBefore = new Map<string, ArrayBuffer | null>();
+  try {
+    for (const payload of payloads) {
+      liveBefore.set(payload.name, await readFileBytes(dbDir, payload.name));
+    }
+  } catch (error) {
+    throw new UsbAccessError(
+      `Could not read the library currently on the drive. Nothing was changed. ${describeDriveError(error)}`,
+      error
+    );
+  }
+  const hadLiveLibrary = [...liveBefore.values()].some((bytes) => bytes !== null);
+
+  let safetySnapshotId: string | null = null;
+  if (!options.skipSafetySnapshot && hadLiveLibrary) {
+    try {
+      const safety = await createBackup(root, {
+        reason: 'pre-restore',
+        label: `Before restoring ${set.id}`,
+        prune: false,
+      });
+      safetySnapshotId = safety.set.id;
+      warnings.push(...safety.warnings);
+    } catch (error) {
+      throw new UsbAccessError(
+        `Restore cancelled before anything was changed: the library on the drive could not be saved first. ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+        error
+      );
+    }
+  }
+
+  // 3. Write the payloads over the live database, reading each one back.
+  const restored: string[] = [];
+  let failure: { name: string; error: unknown } | null = null;
+  for (const payload of payloads) {
+    try {
+      await writeFileBytes(dbDir, payload.name, payload.bytes);
+      const readBack = await readFileBytes(dbDir, payload.name);
+      if (
+        !readBack ||
+        readBack.byteLength !== payload.record.size ||
+        (await sha256Hex(readBack)) !== payload.record.sha256
+      ) {
+        throw new UsbAccessError(`"${payload.name}" did not verify after being restored`);
+      }
+      restored.push(payload.name);
+    } catch (error) {
+      failure = { name: payload.name, error };
+      break;
+    }
+  }
+
+  if (failure) {
+    const rolledBack = await rollbackLive(
+      root,
+      dbDir,
+      payloads.map((p) => p.name),
+      liveBefore,
+      safetySnapshotId
+    );
+    const why = describeDriveError(failure.error);
+    if (rolledBack) {
+      throw new UsbAccessError(
+        `Restore failed while writing "${failure.name}" (${why}). The files that were on the drive before are back and checked, so the drive is as it was. If this repeats, the drive may be failing - do not rely on it for a gig.`,
+        failure.error
+      );
+    }
+    throw new UsbAccessError(
+      `Restore failed while writing "${failure.name}" (${why}), and the previous files could not be put back automatically. Do not use this drive yet. ${
+        safetySnapshotId
+          ? `Your previous library is saved as backup "${safetySnapshotId}" - restore that one, or copy it by hand using ${RECOVERY_NOTE_FILENAME} at the drive root.`
+          : `Copy a backup by hand using ${RECOVERY_NOTE_FILENAME} at the drive root.`
+      }`,
+      failure.error
+    );
+  }
+
+  let prunedIds: string[] = [];
+  try {
+    prunedIds = await pruneBackups(
+      root,
+      options.limit ?? DEFAULT_BACKUP_LIMIT,
+      safetySnapshotId ? [set.id, safetySnapshotId] : [set.id]
+    );
+    await refreshVaultIndexes(root);
+    await writeRecoveryNote(root);
+  } catch {
+    // Housekeeping only; the restore itself is verified.
+  }
+  return { restored, safetySnapshotId, warnings, prunedIds };
+}
+
+/**
+ * Put the pre-restore files back. Prefers the verified pre-restore snapshot,
+ * falls back to the bytes read just before writing. Returns true only when
+ * every file was written back and hashed equal to what was there before.
+ */
+async function rollbackLive(
+  root: FileSystemDirectoryHandle,
+  dbDir: FileSystemDirectoryHandle,
+  names: string[],
+  liveBefore: Map<string, ArrayBuffer | null>,
+  safetySnapshotId: string | null
+): Promise<boolean> {
+  let allGood = true;
+  for (const name of names) {
+    try {
+      const before = liveBefore.get(name) ?? null;
+      if (before === null) {
+        // The file did not exist before; do not leave a half-restored one behind.
+        try {
+          await removeEntry(dbDir, name);
+        } catch {
+          // Already absent.
+        }
+        continue;
+      }
+      const expected = await sha256Hex(before);
+      let source: ArrayBuffer = before;
+      if (safetySnapshotId) {
+        const fromSnapshot = await readBackupFile(root, safetySnapshotId, name, {
+          name,
+          size: before.byteLength,
+          sha256: expected,
+        });
+        if (fromSnapshot) source = fromSnapshot;
+      }
+      await writeFileBytes(dbDir, name, source);
+      const check = await readFileBytes(dbDir, name);
+      if (!check || (await sha256Hex(check)) !== expected) allGood = false;
+    } catch {
+      allGood = false;
+    }
+  }
+  return allGood;
+}
+
+/* -------------------------------------------------------- index + note files */
+
+/** Human-readable vault index. Never read back as a source of truth. */
+async function refreshVaultIndexes(root: FileSystemDirectoryHandle): Promise<void> {
+  const { sets } = await listBackups(root);
+  for (const vault of VAULTS) {
+    const dir = await getDirectory(root, vault.path);
+    if (!dir) continue;
+    try {
+      await writeTextFile(
+        dir,
+        VAULT_INDEX_FILE,
+        JSON.stringify(
+          {
+            formatVersion: BACKUP_FORMAT_VERSION,
+            vault: vault.id,
+            updatedAt: new Date().toISOString(),
+            note: 'Informational only. Each snapshot folder self-describes via backup.json.',
+            sets: sets.map(({ id, createdAt, reason, label, files, stats }) => ({
+              id,
+              createdAt,
+              reason,
+              label,
+              stats,
+              files: files.map((f) => f.name),
+            })),
+          },
+          null,
+          2
+        )
+      );
+    } catch {
+      // An index we cannot write is cosmetic — listing scans directories.
+    }
+  }
+}
+
+/** (Re)write the recovery note at the drive root. */
+export async function writeRecoveryNote(root: FileSystemDirectoryHandle): Promise<void> {
+  try {
+    const { sets } = await listBackups(root);
+    await writeTextFile(
+      root,
+      RECOVERY_NOTE_FILENAME,
+      buildRecoveryNote({
+        writtenAt: new Date(),
+        primaryVaultPath: `/${PRIMARY_VAULT_PATH.join('/')}`,
+        mirrorVaultPath: `/${MIRROR_VAULT_PATH.join('/')}`,
+        databasePath: `/${DATABASE_DIR.join('/')}`,
+        backupIds: sets.map((s) => s.id),
+      })
+    );
+  } catch {
+    // Never let the note block a real operation.
+  }
+}

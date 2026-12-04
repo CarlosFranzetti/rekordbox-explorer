@@ -8,7 +8,7 @@ behind it — what was tried before it worked, the exact failure shape of the dr
 recovered, the beliefs that turned out wrong — lives in [`memory.md`](memory.md). Read that
 when something here looks arbitrary and you want to know why.
 
-**Updated:** 2026-12-01 · **Live version:** 0.2.x (viewer) · **Parked version:** 0.3.0 (editor)
+**Updated:** 2026-12-04 · **Live version:** 0.2.x (viewer) · **Parked version:** 0.3.0 (editor)
 
 ---
 
@@ -21,14 +21,15 @@ when something here looks arbitrary and you want to know why.
 | **`for-later`** | The full playlist-**editor** release, parked and unmerged, kept in step with every `main` feature above |
 | **PR #9** | Merged, then rolled back. History intact. |
 
-Both branches build clean and pass their suites — `main` 180 tests, `for-later` 276.
+Both branches build clean and pass their suites — `main` 276 tests (2026-12-04; was 197 before backups), `for-later` 276.
 Everything added since the rollback is now live.
 
 **`main` is ahead of `for-later` as of 2026-12-01.** The crash screen and boot screen
 (§1h) are on both. Four things landed on `main` only and are *not yet ported*: the player
 working outside Chrome (§1i), the XML relocation tool (§1j), the parser no longer dropping
 tracks over one implausible field (§1k), and the landing-screen feedback link. Porting
-them is roadmap P2.
+them is roadmap P2. As of 2026-12-04 `main` also has on-drive backups and restore (§1l),
+ported from `for-later` and hardened there first; the hardening should flow back.
 
 ### How we got here
 
@@ -515,6 +516,52 @@ word. Found by accident, when a test fixture with a bad tempo loaded one track s
 Now the implausible field is blanked and the track kept. This is the §2 rule — degrade,
 do not throw — applied to a place nobody had looked. `for-later` uses a different parser
 and needs the same audit.
+
+---
+
+## 1l. Backups and restore reached `main` (2026-12-04)
+
+The owner asked for: *always back up the USB library on the USB, multiple backups, and a way to
+recover if something goes wonky.* The vault from `for-later` (`src/lib/usb/`) was **ported, not
+rewritten**; the PDB writer, `commit.ts`, the playlist editor and the device registry stay parked.
+
+What `main` writes to a drive now, and only then: when **automatic backups are on** or a button
+in **Backups** is pressed — `RBXPLORER_BACKUPS/`, `PIONEER/rekordbox/RBXPLORER_SAFETY/`,
+`WHATTODOIFTHISWENTTOSHIT.txt`, and on a confirmed **Restore** the two library files. Every
+place that said "this build only reads the drive" was changed (`App.tsx` crash reassurance,
+`index.html` boot text, README, PRIVACY, SECURITY, CONTRIBUTING, CLAUDE.md, the recovery note,
+`RecoveryDialog` wording). `src/lib/recovery/` is untouched and still strictly read-only.
+
+Decisions, with reasons:
+
+- **`autoBackup` is OFF by default** and is the one setting that changes how the picker opens
+  (`readwrite`, one prompt, in the click that opens the folder). It is a shared store in
+  `useSettings` because the picker code and the settings panel are different components.
+- **A snapshot is skipped if *any* verified snapshot equals the live hashes**, not just the
+  newest. The brief said "newest"; comparing against all is stricter and also covers a library
+  put back by a restore, which equals an *older* snapshot. Either way rotation cannot be driven
+  by repeated opens. A snapshot that matches but fails verification does not count.
+- **No rotation on doubt** (`assessPdb` not `ok`, no tracks, under half the last backup's
+  tracks): the snapshot is still taken — it may be the evidence — but older ones are kept, up to
+  a hard ceiling of 20, after which the automatic backup is skipped with a message.
+- **Restore cancels if the pre-restore snapshot cannot be made** (the editor build only warned).
+  The one exception is a drive with no library files, where there is nothing to save.
+- **`writeFileBytes` aborts a failed write instead of closing it.** The ported code closed the
+  stream in its error path, which commits the half-written swap file over the original.
+- **Unplugged is not "no backups".** A pulled drive and a missing folder are both
+  `NotFoundError`; `isDriveReachable()` disambiguates in `listBackups`, `createBackup` and the
+  auto-backup path.
+- **Only `export.pdb` / `exportExt.pdb` are ever restored**, and snapshot ids that are paths are
+  refused, because the manifest lives on a drive the app does not control.
+- A restore reloads the library through the same folder handle (`reloadLibrary`) so the screen
+  matches the drive; the dialog is also on the error screen so a library that will not open can
+  still be restored.
+
+Verified in headless Chromium against an Origin Private File System directory (real
+`createWritable`), behind the production CSP: back up now → both vaults hold a verified copy;
+reopen unchanged with auto on → no new snapshot; changed → exactly one; restore → byte-identical
+with a pre-restore snapshot; a corrupted snapshot → refused, live file untouched. **Not** tested
+on a removable drive. `backup.test.ts` and friends are in `trd.md` §7.
 
 ---
 

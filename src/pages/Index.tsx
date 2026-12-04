@@ -33,7 +33,8 @@ const Index = () => {
     handleBrowseFilesInput,
     looseAudio,
     addAudioFiles,
-    rootHandle
+    rootHandle,
+    reloadLibrary
   } = useRekordbox();
 
   // The same array until the list really changes. A fresh one on every render
@@ -66,6 +67,7 @@ const Index = () => {
         onNavigateUp={navigateUp}
         onLoadFileEntries={loadFileEntries}
         onReset={reset}
+        onReloadLibrary={reloadLibrary}
       />
     );
   }
@@ -86,6 +88,8 @@ const Index = () => {
       browseFilesInputRef={browseFilesInputRef}
       onBrowseFilesInput={handleBrowseFilesInput}
       onBrowseCurrentFolder={rootHandle ? browseCurrentFolder : undefined}
+      rootHandle={rootHandle}
+      onReloadLibrary={reloadLibrary}
     />
   );
 };

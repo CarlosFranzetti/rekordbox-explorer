@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils';
 import type { Playlist, ViewMode, LibraryPresence } from '@/types/rekordbox';
 import { SettingsPanel, type ColorScheme } from './SettingsPanel';
 import { RecoveryDialog } from './RecoveryDialog';
+import { BackupsDialog } from './backup/BackupsDialog';
 import { Monitor, HelpCircle, HardDrive } from 'lucide-react';
 import {
   Popover,
@@ -29,6 +30,10 @@ interface PlaylistSidebarProps {
   onFontSizeChange: (size: number) => void;
   hiddenColumns: string[];
   onToggleColumn: (key: string) => void;
+  autoBackup?: boolean;
+  onAutoBackupChange?: (on: boolean) => void;
+  /** Read the drive again after a restore replaced its library files. */
+  onReloadLibrary?: () => void;
 }
 
 interface PlaylistItemProps {
@@ -105,6 +110,12 @@ function PlaylistItem({ playlist, depth, selectedId, onSelect }: PlaylistItemPro
   );
 }
 
+function countPlaylists(playlists: Playlist[]): number {
+  let n = 0;
+  for (const p of playlists) n += (p.isFolder ? 0 : 1) + countPlaylists(p.children);
+  return n;
+}
+
 function CompatibilityIndicator({ libraries }: { libraries?: LibraryPresence }) {
   if (!libraries) return null;
 
@@ -159,7 +170,10 @@ export function PlaylistSidebar({
   fontSize,
   onFontSizeChange,
   hiddenColumns,
-  onToggleColumn
+  onToggleColumn,
+  autoBackup,
+  onAutoBackupChange,
+  onReloadLibrary
 }: PlaylistSidebarProps) {
   return (
     <div className="flex h-full w-full min-w-0 flex-col border-r border-sidebar-border bg-sidebar">
@@ -242,6 +256,15 @@ export function PlaylistSidebar({
           onFontSizeChange={onFontSizeChange}
           hiddenColumns={hiddenColumns}
           onToggleColumn={onToggleColumn}
+          autoBackup={autoBackup}
+          onAutoBackupChange={onAutoBackupChange}
+          rootHandle={rootHandle ?? null}
+        />
+        <BackupsDialog
+          root={rootHandle ?? null}
+          trackCount={trackCount}
+          playlistCount={countPlaylists(playlists)}
+          onRestored={onReloadLibrary}
         />
         <RecoveryDialog root={rootHandle ?? null} />
         <CompatibilityIndicator libraries={libraries} />

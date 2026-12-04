@@ -1,0 +1,677 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Download,
+  HardDriveDownload,
+  Loader2,
+  RefreshCw,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
+import { useToast } from '@/hooks/use-toast';
+import { useSettings } from '@/hooks/useSettings';
+import { cn } from '@/lib/utils';
+import { createZip } from '@/lib/zip';
+import { formatFileSize } from '@/lib/rekordbox-parser';
+import {
+  canWriteToDirectory,
+  describeDriveError,
+  downloadBytes,
+  ensureReadWritePermission,
+  explainCannotWrite,
+  safeFileName,
+} from '@/lib/usb/fs';
+import {
+  BACKUP_REASON_LABEL,
+  MAX_BACKUP_LIMIT,
+  MIN_BACKUP_LIMIT,
+  MIRROR_VAULT_PATH,
+  PRIMARY_VAULT_PATH,
+  createBackup,
+  deleteBackup,
+  listBackups,
+  readBackupFile,
+  restoreBackup,
+  verifyBackup,
+  type BackupHealth,
+  type StoredBackup,
+} from '@/lib/usb/backup';
+import { RECOVERY_NOTE_FILENAME } from '@/lib/usb/recovery-note';
+
+const PRIMARY = PRIMARY_VAULT_PATH.join('/');
+const MIRROR = MIRROR_VAULT_PATH.join('/');
+
+type Check = { state: 'ok' | 'degraded' | 'bad'; detail?: string };
+type Notice = { tone: 'ok' | 'error'; text: string };
+
+interface BackupsDialogProps {
+  root: FileSystemDirectoryHandle | null;
+  /** Counts for the library currently on screen; absent when it would not load. */
+  trackCount?: number;
+  playlistCount?: number;
+  /** Called after a restore so the caller can read the drive again. */
+  onRestored?: () => void;
+  /** Open straight away (tests, and the error screen). */
+  defaultOpen?: boolean;
+  triggerClassName?: string;
+}
+
+const when = (iso: string) => new Date(iso).toLocaleString();
+const totalSize = (set: StoredBackup) => set.files.reduce((sum, f) => sum + f.size, 0);
+
+/**
+ * Backups of the rekordbox library, kept on the drive itself.
+ *
+ * This is the only window in the app that writes to a drive (apart from the
+ * automatic backup it switches on), and what it writes is spelled out on screen:
+ * two backup folders, the note at the drive root, and - on a confirmed Restore -
+ * the two library files.
+ */
+export function BackupsDialog({
+  root,
+  trackCount,
+  playlistCount,
+  onRestored,
+  defaultOpen = false,
+  triggerClassName,
+}: BackupsDialogProps) {
+  const [open, setOpen] = useState(defaultOpen);
+  const [health, setHealth] = useState<BackupHealth | null>(null);
+  const [listError, setListError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [checks, setChecks] = useState<Record<string, Check>>({});
+  const [confirmRestore, setConfirmRestore] = useState<StoredBackup | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<StoredBackup | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const { toast } = useToast();
+  const { autoBackup, setAutoBackup, backupLimit, setBackupLimit, backupOfferDismissed, dismissBackupOffer } =
+    useSettings();
+
+  const canWrite = useMemo(() => canWriteToDirectory(root), [root]);
+  const cannotWriteWhy = useMemo(() => explainCannotWrite(root), [root]);
+  const closeRef = useRef<HTMLButtonElement>(null);
+
+  const refresh = useCallback(async () => {
+    if (!root) return;
+    setLoading(true);
+    setListError(null);
+    try {
+      setHealth(await listBackups(root));
+    } catch (error) {
+      setHealth(null);
+      setListError(
+        `Could not read the backups on the drive. ${describeDriveError(error)} Nothing was changed.`
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [root]);
+
+  useEffect(() => {
+    if (open) void refresh();
+  }, [open, refresh]);
+
+  useEffect(() => {
+    if (!open) return;
+    closeRef.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
+
+  /** Every drive-changing action runs through this, so none can leave the UI stuck. */
+  const run = async (key: string, action: () => Promise<void>) => {
+    setBusy(key);
+    setNotice(null);
+    try {
+      await action();
+    } catch (error) {
+      const text = error instanceof Error ? error.message : describeDriveError(error);
+      // Shown in the window itself, where the person is looking; a toast on top
+      // of the same words would only cover the buttons.
+      setNotice({ tone: 'error', text });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  /** Writing needs permission; ask now, while the click that got us here counts. */
+  const allowedToWrite = async (): Promise<boolean> => {
+    if (!root) return false;
+    if (await ensureReadWritePermission(root)) return true;
+    const text =
+      'The browser did not give permission to write to this drive, so nothing was changed. Press the button again and choose "Edit files" when asked.';
+    setNotice({ tone: 'error', text });
+    return false;
+  };
+
+  const backUpNow = () =>
+    run('new', async () => {
+      if (!root || !(await allowedToWrite())) return;
+      const result = await createBackup(root, {
+        reason: 'manual',
+        limit: backupLimit,
+        stats: { tracks: trackCount, playlists: playlistCount },
+      });
+      const text =
+        result.verifiedVaults.length === 2
+          ? 'Backup saved. Two copies were written to the drive and read back to prove they match.'
+          : `Backup saved, but only one copy could be verified. ${result.warnings.join(' ')}`;
+      setNotice({ tone: result.verifiedVaults.length === 2 ? 'ok' : 'error', text });
+      await refresh();
+    });
+
+  const acceptOffer = async () => {
+    setAutoBackup(true);
+    dismissBackupOffer();
+    await backUpNow();
+  };
+
+  const verifyOne = async (set: StoredBackup) => {
+    if (!root) return;
+    const report = await verifyBackup(root, set);
+    const bad = report.checked.filter((c) => !c.ok);
+    const check: Check = report.ok
+      ? bad.length === 0
+        ? { state: 'ok' }
+        : { state: 'degraded', detail: bad.map((c) => `${c.vault}: ${c.file} ${c.detail}`).join('; ') }
+      : { state: 'bad', detail: bad.map((c) => `${c.vault}: ${c.file} ${c.detail}`).join('; ') };
+    setChecks((prev) => ({ ...prev, [set.id]: check }));
+  };
+
+  const verify = (sets: StoredBackup[]) =>
+    run(sets.length === 1 ? `verify:${sets[0].id}` : 'verify-all', async () => {
+      for (const set of sets) await verifyOne(set);
+    });
+
+  const restore = (set: StoredBackup) =>
+    run(`restore:${set.id}`, async () => {
+      setConfirmRestore(null);
+      if (!root || !(await allowedToWrite())) return;
+      const result = await restoreBackup(root, set, { limit: backupLimit });
+      const text = `Restored ${result.restored.join(' and ')} from the backup of ${when(set.createdAt)}. ${
+        result.safetySnapshotId
+          ? `What was on the drive before is saved as backup ${result.safetySnapshotId}. `
+          : ''
+      }Eject the drive properly before using it in a player.`;
+      setNotice({ tone: 'ok', text });
+      toast({ title: 'Library restored', description: text });
+      await refresh();
+      onRestored?.();
+    });
+
+  const remove = (set: StoredBackup) =>
+    run(`delete:${set.id}`, async () => {
+      setConfirmDelete(null);
+      if (!root || !(await allowedToWrite())) return;
+      await deleteBackup(root, set.id);
+      setNotice({ tone: 'ok', text: 'Backup deleted from both locations.' });
+      await refresh();
+    });
+
+  const download = (sets: StoredBackup[], label: string) =>
+    run(sets.length === 1 ? `zip:${sets[0].id}` : 'zip-all', async () => {
+      if (!root) return;
+      const entries: { path: string; data: Uint8Array }[] = [];
+      const skipped: string[] = [];
+      for (const set of sets) {
+        let got = 0;
+        for (const file of set.files) {
+          // Verified read: a damaged copy must not be zipped up as if it were good.
+          const bytes = await readBackupFile(root, set.id, file.name, file);
+          if (bytes) {
+            entries.push({ path: `${set.id}/${file.name}`, data: new Uint8Array(bytes) });
+            got++;
+          }
+        }
+        if (got === 0) skipped.push(set.id);
+        else {
+          entries.push({
+            path: `${set.id}/backup.json`,
+            data: new TextEncoder().encode(JSON.stringify(set, null, 2)),
+          });
+        }
+      }
+      if (entries.length === 0) {
+        setNotice({
+          tone: 'error',
+          text: 'Nothing was downloaded: no copy of this backup passes its checksum. Nothing on the drive was changed.',
+        });
+        return;
+      }
+      entries.push({
+        path: 'READ-ME-FIRST.txt',
+        data: new TextEncoder().encode(
+          `Rekordbox Explorer backup archive\nExported ${new Date().toISOString()}\n\n` +
+            `Each folder is one snapshot of a rekordbox device library.\n` +
+            `To restore by hand: copy export.pdb (and exportExt.pdb if present)\n` +
+            `from a snapshot folder into PIONEER/rekordbox/ on the drive,\n` +
+            `then eject the drive properly.\n\n` +
+            `See ${RECOVERY_NOTE_FILENAME} at the root of the drive for the full guide.\n`
+        ),
+      });
+      downloadBytes(createZip(entries), `${safeFileName(label, 'backups')}.zip`, 'application/zip');
+      setNotice({
+        tone: skipped.length ? 'error' : 'ok',
+        text: skipped.length
+          ? `Downloaded, but ${skipped.join(', ')} was left out because no copy of it passes its checksum.`
+          : 'Downloaded. Keep the .zip somewhere that is not this drive.',
+      });
+    });
+
+  const sets = health?.sets ?? [];
+  const inPrimary = sets.filter((s) => s.vaults.includes('primary')).length;
+  const inMirror = sets.filter((s) => s.vaults.includes('mirror')).length;
+  const single = health?.singleCopyIds.length ?? 0;
+  const anyBusy = busy !== null;
+  const showOffer = canWrite && !autoBackup && !backupOfferDismissed && !confirmRestore && !confirmDelete;
+
+  if (!open) {
+    return (
+      <Button
+        variant="ghost"
+        size="sm"
+        className={cn('h-8 gap-1.5 px-2 text-xs', triggerClassName)}
+        onClick={() => setOpen(true)}
+        title="Back up this drive's library, or restore one"
+      >
+        <ShieldCheck className="h-4 w-4" />
+        <span className="hidden sm:inline">Backups</span>
+        <span className="sr-only sm:hidden">Backups</span>
+      </Button>
+    );
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/60 p-3 sm:p-4">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="backups-title"
+        className="my-4 w-full max-w-2xl rounded-lg border border-border bg-card p-4 text-card-foreground shadow-xl sm:my-8"
+      >
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <h2 id="backups-title" className="flex items-center gap-2 text-base font-semibold">
+            <ShieldCheck className="h-4 w-4" />
+            Backups on this drive
+          </h2>
+          <Button ref={closeRef} variant="ghost" size="sm" onClick={() => setOpen(false)}>
+            Close
+          </Button>
+        </div>
+
+        <p className="text-sm text-muted-foreground">
+          A backup is a copy of your library files, <code>export.pdb</code> and{' '}
+          <code>exportExt.pdb</code>, saved twice on the drive itself: in <code>{PRIMARY}</code> and
+          in <code>{MIRROR}</code>. Every copy is read back and checked before it counts.{' '}
+          <strong className="text-foreground">
+            This is the only place this app writes to your drive:
+          </strong>{' '}
+          those two folders, a note called <code>{RECOVERY_NOTE_FILENAME}</code> at the drive root,
+          and, only when you confirm a restore, the two library files.
+        </p>
+
+        {cannotWriteWhy && (
+          <p
+            role="note"
+            className="mt-3 rounded border border-warning/30 bg-warning/10 p-2 text-sm text-muted-foreground"
+          >
+            {cannotWriteWhy}
+          </p>
+        )}
+
+        {notice && (
+          <p
+            role={notice.tone === 'error' ? 'alert' : 'status'}
+            className={cn(
+              'mt-3 rounded border p-2 text-sm',
+              notice.tone === 'error'
+                ? 'border-destructive/30 bg-destructive/10 text-foreground'
+                : 'border-green-500/30 bg-green-500/10 text-foreground'
+            )}
+          >
+            {notice.text}
+          </p>
+        )}
+
+        {/* Health */}
+        <div className="mt-3 rounded border border-border p-3 text-sm" data-testid="backup-health">
+          {listError ? (
+            <div role="alert" className="space-y-2">
+              <p className="text-foreground">{listError}</p>
+              <Button size="sm" variant="outline" onClick={refresh} disabled={loading}>
+                Try again
+              </Button>
+            </div>
+          ) : health === null ? (
+            <p className="flex items-center gap-2 text-muted-foreground">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              {root ? 'Reading the backups on the drive…' : 'No drive is open.'}
+            </p>
+          ) : sets.length === 0 ? (
+            <p className="flex items-start gap-2 text-foreground">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+              This drive has no backups yet, so there is no safety net if its library breaks.
+            </p>
+          ) : (
+            <div className="space-y-1">
+              <p className="flex items-start gap-2 text-foreground">
+                {single === 0 ? (
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-green-500" />
+                ) : (
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+                )}
+                <span>
+                  {sets.length} {sets.length === 1 ? 'backup' : 'backups'}
+                  {single === 0
+                    ? ', each saved in both locations.'
+                    : `; ${single} ${single === 1 ? 'exists' : 'exist'} in only one location. Still usable, but with no second copy.`}{' '}
+                  Newest: {when(sets[0].createdAt)}.
+                </span>
+              </p>
+              <p className="pl-6 text-xs text-muted-foreground">
+                <code>{PRIMARY}</code>: {inPrimary} · <code>{MIRROR}</code>: {inMirror}
+              </p>
+            </div>
+          )}
+        </div>
+
+        {/* First-run offer */}
+        {showOffer && (
+          <div className="mt-3 rounded border border-primary/40 bg-primary/10 p-3 text-sm">
+            <p className="font-medium text-foreground">Back up automatically?</p>
+            <p className="mt-1 text-muted-foreground">
+              Each time you open this drive here and its library has changed since the last backup,
+              a checked copy is saved on the drive. It is off until you switch it on. It writes only
+              into the two backup folders, and your browser will ask once to allow editing files when
+              you pick the drive.
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button size="sm" onClick={acceptOffer} disabled={anyBusy}>
+                Turn on and back up now
+              </Button>
+              <Button size="sm" variant="ghost" onClick={dismissBackupOffer} disabled={anyBusy}>
+                Not now
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {/* Actions */}
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            className="h-9 gap-1.5"
+            onClick={backUpNow}
+            disabled={!canWrite || anyBusy}
+          >
+            {busy === 'new' ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <HardDriveDownload className="h-4 w-4" />
+            )}
+            Back up now
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-9"
+            onClick={() => verify(sets)}
+            disabled={sets.length === 0 || anyBusy}
+          >
+            {busy === 'verify-all' ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Verify all'}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-9 gap-1.5"
+            onClick={() => download(sets, 'rekordbox-backups')}
+            disabled={sets.length === 0 || anyBusy}
+          >
+            <Download className="h-4 w-4" />
+            Download all as .zip
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="ml-auto h-9 w-9 p-0"
+            onClick={refresh}
+            disabled={loading || !root}
+            aria-label="Refresh the backup list"
+          >
+            <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
+          </Button>
+        </div>
+
+        {/* Settings for backups */}
+        <div className="mt-3 space-y-2 rounded border border-border p-3 text-sm">
+          <div className="flex items-start gap-2">
+            <Checkbox
+              id="auto-backup"
+              checked={autoBackup}
+              disabled={!canWrite}
+              onCheckedChange={(next) => setAutoBackup(next === true)}
+              className="mt-0.5"
+            />
+            <label htmlFor="auto-backup" className="leading-snug">
+              Back up automatically when I open this drive
+              <span className="block text-xs text-muted-foreground">
+                Only if the library changed since the last backup. Works in Chrome and Edge on a
+                computer.
+              </span>
+            </label>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <label htmlFor="backup-limit" className="text-sm">
+              Keep the newest
+            </label>
+            <Input
+              id="backup-limit"
+              type="number"
+              inputMode="numeric"
+              min={MIN_BACKUP_LIMIT}
+              max={MAX_BACKUP_LIMIT}
+              value={backupLimit}
+              onChange={(event) => setBackupLimit(Number(event.target.value))}
+              className="h-9 w-20"
+            />
+            <span className="text-sm">backups</span>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Between {MIN_BACKUP_LIMIT} and {MAX_BACKUP_LIMIT}. Older ones are deleted only after a
+            new backup has been checked, and never the one just made. Each backup is stored twice, so
+            it takes twice its size.
+          </p>
+        </div>
+
+        {/* Confirm: restore */}
+        {confirmRestore && (
+          <div
+            role="alertdialog"
+            aria-labelledby="restore-title"
+            className="mt-3 rounded border border-destructive/40 bg-destructive/10 p-3 text-sm"
+          >
+            <p id="restore-title" className="font-medium text-foreground">
+              Restore the backup from {when(confirmRestore.createdAt)}?
+            </p>
+            <p className="mt-1 text-muted-foreground">
+              This <strong className="text-foreground">replaces</strong>{' '}
+              {confirmRestore.files.map((f, i) => (
+                <span key={f.name}>
+                  {i > 0 && ' and '}
+                  <code>PIONEER/rekordbox/{f.name}</code>
+                </span>
+              ))}{' '}
+              on the drive with the copies in that backup. Any playlist or library change made since
+              then goes away from the drive. Your music files are not touched.
+            </p>
+            <p className="mt-1 text-muted-foreground">
+              Before anything is replaced, the backup is checked against its checksums and what is on
+              the drive now is saved as a new backup ("Saved before a restore"), so you can undo
+              this. If the restored files do not read back correctly, the previous ones are put back
+              automatically.
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                variant="destructive"
+                onClick={() => restore(confirmRestore)}
+                disabled={anyBusy}
+              >
+                Yes, replace the library on the drive
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => setConfirmRestore(null)}>
+                Cancel
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {/* Confirm: delete */}
+        {confirmDelete && (
+          <div
+            role="alertdialog"
+            aria-labelledby="delete-title"
+            className="mt-3 rounded border border-destructive/40 bg-destructive/10 p-3 text-sm"
+          >
+            <p id="delete-title" className="font-medium text-foreground">
+              Delete the backup from {when(confirmDelete.createdAt)}?
+            </p>
+            <p className="mt-1 text-muted-foreground">
+              Both copies are removed, from <code>{PRIMARY}</code> and <code>{MIRROR}</code>. Nothing
+              else on the drive is touched. This cannot be undone; download it first if you might
+              want it.
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                variant="destructive"
+                onClick={() => remove(confirmDelete)}
+                disabled={anyBusy}
+              >
+                Delete both copies
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => setConfirmDelete(null)}>
+                Keep it
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {/* Snapshots */}
+        <ul className="mt-3 space-y-2">
+          {sets.map((set) => {
+            const check = checks[set.id];
+            return (
+              <li key={set.id} className="rounded-lg border border-border p-3" data-testid="backup-row">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+                  <span className="font-medium text-foreground">{when(set.createdAt)}</span>
+                  <span className="rounded bg-secondary px-1.5 py-0.5 text-[11px] text-secondary-foreground">
+                    {BACKUP_REASON_LABEL[set.reason] ?? set.reason}
+                  </span>
+                  <span className="text-xs text-muted-foreground">
+                    {formatFileSize(totalSize(set))} × {set.vaults.length}
+                  </span>
+                  {set.vaults.length === 2 ? (
+                    <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                      <CheckCircle2 className="h-3 w-3" /> 2 copies
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 text-xs text-warning">
+                      <AlertTriangle className="h-3 w-3" /> 1 copy
+                    </span>
+                  )}
+                  {check?.state === 'ok' && (
+                    <span className="inline-flex items-center gap-1 text-xs text-green-500">
+                      <CheckCircle2 className="h-3 w-3" /> Verified
+                    </span>
+                  )}
+                  {check?.state === 'degraded' && (
+                    <span className="text-xs text-warning">One copy is damaged; the other is good</span>
+                  )}
+                  {check?.state === 'bad' && (
+                    <span className="text-xs text-destructive">Damaged - cannot be restored</span>
+                  )}
+                  {!check && <span className="text-xs text-muted-foreground">Not checked yet</span>}
+                </div>
+                <p className="mt-1 break-all text-xs text-muted-foreground">
+                  {set.files.map((f) => f.name).join(', ')}
+                  {set.stats?.tracks != null && ` · ${set.stats.tracks} tracks`}
+                  {set.stats?.playlists != null && `, ${set.stats.playlists} playlists`}
+                  {set.label ? ` · ${set.label}` : ''}
+                </p>
+                {check?.detail && <p className="mt-1 text-xs text-muted-foreground">{check.detail}</p>}
+
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  <Button
+                    size="sm"
+                    className="h-9"
+                    onClick={() => {
+                      setNotice(null);
+                      setConfirmDelete(null);
+                      setConfirmRestore(set);
+                    }}
+                    disabled={!canWrite || anyBusy}
+                  >
+                    {busy === `restore:${set.id}` ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      'Restore this backup'
+                    )}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-9"
+                    onClick={() => verify([set])}
+                    disabled={anyBusy}
+                  >
+                    {busy === `verify:${set.id}` ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Verify'}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-9 gap-1.5"
+                    onClick={() => download([set], set.id)}
+                    disabled={anyBusy}
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Download .zip
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="ml-auto h-9 w-9 p-0 text-destructive"
+                    onClick={() => {
+                      setNotice(null);
+                      setConfirmRestore(null);
+                      setConfirmDelete(set);
+                    }}
+                    disabled={!canWrite || anyBusy}
+                    aria-label={`Delete the backup from ${when(set.createdAt)}`}
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </Button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+
+        <p className="mt-3 text-xs text-muted-foreground">
+          If a player says the library is corrupt, say no when it offers to delete or rebuild it,
+          restore the newest backup from before things broke, and always eject the drive properly.
+          The same steps are written in <code>{RECOVERY_NOTE_FILENAME}</code> on the drive, for when
+          this page is not available.
+        </p>
+      </div>
+    </div>
+  );
+}

@@ -7,13 +7,20 @@ import { AppErrorBoundary } from "@/components/AppErrorBoundary";
 import Index from "./pages/Index";
 import NotFound from "./pages/NotFound";
 
-// True of this build only: the viewer opens drives read-only and has no code
-// that writes to one. The editor branch cannot make this promise.
-const DRIVE_IS_UNTOUCHED =
-  "Your drive is fine. This app only reads it, so nothing on it has been changed.";
+// True of this build only. The viewer reads a drive, and writes to it in exactly
+// two situations: automatic backups are switched on, or someone pressed Back up
+// now / Restore / Delete in Backups. So this cannot say "we only read it": a
+// crash may have landed mid-backup. It says what protects the drive instead.
+// The editor branch makes a different promise again.
+const DRIVE_PROTECTION =
+  "Your music files were not touched. This app writes to a drive only when you press Back up now, " +
+  "Restore or Delete in Backups, or have switched on automatic backups. If one of those was running: " +
+  "a backup only counts once it has been read back and checked, so a half-finished one is ignored, " +
+  "and a restore always saves what was on the drive first. After reloading, open Backups to see " +
+  "what is on the drive.";
 
 const App = () => (
-  <AppErrorBoundary reassurance={DRIVE_IS_UNTOUCHED}>
+  <AppErrorBoundary reassurance={DRIVE_PROTECTION}>
     <TooltipProvider>
       <Toaster />
       <Sonner />

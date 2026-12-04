@@ -32,6 +32,7 @@ machine.
 | 🔍 **Search and sort** | Resizable, reorderable columns. Browse raw files too. |
 | ▶️ **Auditions your tracks** | Play straight off the stick — including AIFF, which no Chromium can play on its own. |
 | 🚑 **Rescues a drive that died** | Finds an intact library when the one rekordbox uses was cut off mid-write. |
+| 🛟 **Backs up your library on the drive** | Two checked copies of `export.pdb` on the stick itself, and a one-click restore if something goes wonky. Chrome or Edge on a computer; off until you switch it on. |
 | 🔀 **Points an XML at a new drive** | Moved your music, or carrying a collection from Mac to PC? Rewrites the track locations in a rekordbox XML and touches nothing else. |
 | 📄 **PDF setlists** | Printable, respects your visible columns. |
 | 🎛️ **Tells you the truth about hardware** | Which players will read this drive, and which will not. |
@@ -109,11 +110,45 @@ written at different times, and only the one that was open is damaged. It checks
 `export.pdb`, OneLibrary, journals and `-wal` files, and an Engine DJ library if the drive
 has one.
 
-It is **read-only** — it never writes to your drive — and it outputs rekordbox XML, which
-you import to have rekordbox rebuild the drive properly.
+Recovery itself is **read-only** — it never writes to your drive — and it outputs rekordbox
+XML, which you import to have rekordbox rebuild the drive properly.
 
 It also tells you when a file is *unwritten* rather than corrupt. Those are different
 problems, and only one of them has a fix.
+
+### Backups, and putting one back
+
+The better time to find out you need a backup is before the drive breaks. **Backups**, in the
+sidebar footer beside Recovery, keeps copies of `export.pdb` and `exportExt.pdb` on the stick
+itself:
+
+- **Two copies of every backup**, in two different folders — `RBXPLORER_BACKUPS/` at the
+  drive root and `PIONEER/rekordbox/RBXPLORER_SAFETY/` — so losing one folder does not lose
+  the history. Every copy is read back and checked against its SHA-256 before it counts.
+- **Several backups**, newest first, 10 by default (3 to 20). Old ones are deleted only after a
+  new one has been checked, and never the one just made.
+- **Restore this backup** asks first, says which files it will replace, saves what is on the
+  drive now as a new backup, checks the restored files by reading them back, and puts the old
+  ones back if that check fails. A backup that fails its checksum is refused and the library
+  on the drive is left alone.
+- **Download as .zip**, so a copy can live somewhere that is not the drive.
+- **Automatic backups**, off until you turn them on: when you open the drive and its library
+  has changed since the last backup, one is saved. An unchanged library never adds a copy.
+  If it fails, the library still opens and a message says the backup did not happen and why.
+- If the library will not open at all, **Backups** is on the error screen too.
+- A plain-text `WHATTODOIFTHISWENTTOSHIT.txt` at the drive root explains how to restore by hand
+  with only a file manager.
+
+**What this app writes to a drive, in full:** only when automatic backups are on or you press
+a button in Backups — the two backup folders above, that note, and, when you confirm a
+restore, `PIONEER/rekordbox/export.pdb` (and `exportExt.pdb`). Nothing else on the drive is
+ever written, and deletion happens only inside the two backup folders (plus, if a restore
+fails its check, a library file that restore itself had just created). Your music is only
+ever read.
+
+Backups need to write to the drive, which only **Chrome, Edge and Opera on a computer** can
+do. Firefox, Safari and phones open the drive read-only; there, Backups says so and still lets
+you look at, verify and download backups that are already on it.
 
 ## Moving a library to another drive
 
@@ -168,7 +203,7 @@ Two branches, on purpose:
 
 | Branch | What | Status |
 |---|---|---|
-| **`main`** | The **viewer** described above | ✅ Live |
+| **`main`** | The **viewer** described above, plus on-drive backups and restore | ✅ Live |
 | **`for-later`** | The **playlist editor**: create/edit playlists and write them back to the USB, with dual verified on-drive backups, a verified write pipeline with automatic rollback, a cross-drive device registry, six export formats, and 276 tests | ⏸️ Built, then rolled back from production. Parked pending diagnosis. |
 
 The editor release was merged, deployed, and rolled back after issues in production. The
@@ -176,8 +211,9 @@ work is intact on `for-later`; nothing was lost. What is known, what is suspecte
 what has to happen before it re-lands is written up in **[`memorystate.md`](memorystate.md)**
 and **[`roadmap.md`](roadmap.md)**.
 
-A crash on `main` no longer leaves a blank page: it shows what happened, says your drive is
-untouched, and offers the error text to copy. **That text is worth more than any bug
+A crash on `main` no longer leaves a blank page: it shows what happened, says what protects
+your drive (this build writes to one only for backups and restores), and offers the error text
+to copy. **That text is worth more than any bug
 report** — it is the one thing that was missing when the editor was rolled back.
 
 ## Documentation

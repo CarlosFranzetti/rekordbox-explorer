@@ -41,6 +41,8 @@ interface LibraryViewProps {
   onNavigateUp: () => void;
   onLoadFileEntries: () => void;
   onReset: () => void;
+  /** Read the drive again, e.g. after a restore replaced its library files. */
+  onReloadLibrary?: () => void;
 }
 
 export function LibraryView({
@@ -64,7 +66,8 @@ export function LibraryView({
   onNavigateToDirectory,
   onNavigateUp,
   onLoadFileEntries,
-  onReset
+  onReset,
+  onReloadLibrary
 }: LibraryViewProps) {
   const [viewMode, setViewMode] = useState<ViewMode>(filesOnly ? 'files' : 'library');
   const { 
@@ -73,7 +76,9 @@ export function LibraryView({
     setColorScheme, 
     setFontSize,
     hiddenColumns,
-    toggleColumnVisibility
+    toggleColumnVisibility,
+    autoBackup,
+    setAutoBackup
   } = useSettings();
   const { toast } = useToast();
 
@@ -167,6 +172,9 @@ export function LibraryView({
             onFontSizeChange={setFontSize}
             hiddenColumns={hiddenColumns}
             onToggleColumn={toggleColumnVisibility}
+            autoBackup={autoBackup}
+            onAutoBackupChange={setAutoBackup}
+            onReloadLibrary={onReloadLibrary}
           />
         </ResizablePanel>
 

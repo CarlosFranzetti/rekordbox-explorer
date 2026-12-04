@@ -51,6 +51,22 @@ Nothing re-lands until these are done.
       → *needs the user*
 - [ ] Re-land as a fresh PR from `for-later`, promote, and watch it.
 
+## Backups and restore on `main` — shipped 2026-12-04
+
+Ported from `for-later` and hardened: two vaults, every copy verified, rotation, a restore that
+snapshots first and rolls back on a failed read-back, a Backups window (sidebar footer and error
+screen), "Download as .zip", an `autoBackup` setting (OFF by default) that snapshots on open only
+when the library changed, and truthful drive-write messaging everywhere. See `memorystate.md` §1l.
+
+- [x] Browser-checked in Chromium against an OPFS drive: back up, unchanged reopen, restore,
+      corrupt-backup refusal.
+- [ ] **Try it on a real USB stick on Windows and macOS** — the browser check used the Origin
+      Private File System, not a removable drive. FAT32/exFAT name-case and permission-prompt
+      behaviour are untested.
+- [ ] Back up `exportLibrary.db` (OneLibrary) too. Today only `export.pdb`/`exportExt.pdb` are covered.
+- [ ] Port the `main` hardening back to `for-later` (`fs.ts` abort-not-close, `restoreBackup`
+      rollback, `isDriveReachable`) before that branch's editor re-lands.
+
 ## P1 — Earn trust in the write path → `for-later`
 
 - [ ] **Hardware matrix**: create a playlist, then load on CDJ-2000NXS2 · CDJ-3000 (fw
