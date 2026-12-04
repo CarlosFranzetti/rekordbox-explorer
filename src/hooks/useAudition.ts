@@ -173,6 +173,18 @@ export function useAudition(
 
   useEffect(() => teardown, [teardown]);
 
+  // Give the audio context back when the view goes away. Opening one drive
+  // after another used to leave a context behind each time, and Chrome stops
+  // handing them out after about six.
+  useEffect(
+    () => () => {
+      const ctx = ctxRef.current;
+      ctxRef.current = null;
+      if (ctx && ctx.state !== 'closed') void ctx.close().catch(() => {});
+    },
+    []
+  );
+
   /**
    * Read, decode and schedule windows until `AHEAD_SECONDS` are queued. Single
    * flight per stream; `gen` ends it the moment anything newer starts.
@@ -463,8 +475,21 @@ export function useAudition(
       audio.pause();
       setPlaying(false);
     } else {
-      await audio.play();
-      setPlaying(true);
+      try {
+        await audio.play();
+        setPlaying(true);
+      } catch (err) {
+        // A second press while the first is still starting interrupts it;
+        // that is the user changing their mind, not a failure. Anything else
+        // used to vanish as an unhandled rejection, leaving a bar that
+        // silently stayed paused.
+        if (err instanceof Error && err.name === 'AbortError') return;
+        setPlaying(false);
+        setError(
+          'The browser would not resume this track. Close the player and start the track again; ' +
+            'if it still will not play, the drive may have been disconnected.'
+        );
+      }
     }
   }, [track, playing, haltStream, startStreamAt]);
 
