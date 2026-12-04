@@ -145,6 +145,9 @@ export function readOneLibraryImage(image: Uint8Array): RekordboxDatabase {
     playlistRows = [];
   }
 
+  // Looked up once per playlist; scanning the rows each time was quadratic.
+  const parentIds = new Set(playlistRows.map((r) => r.playlist_id_parent));
+
   for (const row of playlistRows) {
     const id = row.playlist_id as number;
     const parentRaw = row.playlist_id_parent as number | null;
@@ -156,7 +159,7 @@ export function readOneLibraryImage(image: Uint8Array): RekordboxDatabase {
       parentId: parentRaw && parentRaw !== 0 ? parentRaw : null,
       // `attribute` is the folder/leaf discriminator but its exact values are
       // undocumented, so infer: anything that owns tracks is a playlist.
-      isFolder: own.length === 0 && playlistRows.some((r) => r.playlist_id_parent === id),
+      isFolder: own.length === 0 && parentIds.has(id),
       children: [],
       trackIds: own,
     });

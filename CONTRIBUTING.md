@@ -28,8 +28,10 @@ All three must pass. Tests are not optional for anything under `src/lib/`.
 
 **Do not weaken the write-safety invariants.** They are listed in `CLAUDE.md` and enforced
 by tests in `src/lib/pdb/playlists.test.ts` and `src/lib/usb/commit.test.ts` — **both on
-`for-later`**, which is where the write path lives. `main` has no write path, so if you are
-on `main` this section does not apply to you. If your change makes one of those tests fail,
+`for-later`**, which is where the playlist write path lives. `main` has no playlist write path;
+its only writes are backups and restores, covered by `src/lib/usb/backup.test.ts` and
+`auto-backup.test.ts`. Those rules (verify every copy, snapshot before restore, never delete
+outside the two vaults) are just as binding. If your change makes one of those tests fail,
 the change is wrong — not the test.
 
 In particular:

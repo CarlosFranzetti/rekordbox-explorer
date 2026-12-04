@@ -27,10 +27,25 @@ codec service, and nothing is cached to disk.
 
 | Where | What | How to clear |
 |---|---|---|
-| `localStorage` | Theme, text size, column layout | Clear site data in your browser |
+| `localStorage` | Theme, text size, column layout, and your backup choices (whether automatic backups are on, how many to keep) | Clear site data in your browser |
 
-Nothing else. The live build uses no IndexedDB, writes nothing to your USB drive, and never
-asks for write access — it opens drives read-only and has no code that could write to one.
+Nothing else is stored in your browser; the live build uses no IndexedDB.
+
+**What it writes to your USB drive.** By default, nothing: a drive is opened read-only. It writes
+only if you switch automatic backups on or press a button in **Backups**, and then only:
+
+| Where on the drive | What | When |
+|---|---|---|
+| `RBXPLORER_BACKUPS/` and `PIONEER/rekordbox/RBXPLORER_SAFETY/` | Copies of `export.pdb` and `exportExt.pdb` (backups), each with a small `backup.json` | Automatic backups on, or **Back up now** |
+| `WHATTODOIFTHISWENTTOSHIT.txt` at the drive root | Plain-text instructions for restoring by hand | Whenever a backup is made, deleted or restored |
+| `PIONEER/rekordbox/export.pdb` and `exportExt.pdb` | Replaced with the files from a backup you chose | Only when you confirm **Restore this backup**; what was there is saved as a new backup first |
+
+It deletes files only inside the two backup folders (old backups, or one you delete) — plus, if a
+restore fails its check on a drive that had no library file there before, the half-written file that
+restore itself had just created. It never
+writes to your music, your artwork, your analysis files or the OneLibrary database. Backups
+stay on the drive; the app never uploads them — **Download as .zip** saves a copy to your own
+computer, and that is the only way one leaves the drive.
 
 **The editor build** (the `for-later` branch, not currently deployed to the live site) adds
 two more, because it can write playlists back to a stick:
@@ -56,12 +71,14 @@ To avoid it entirely: block it in your ad blocker, or run the app locally with
 
 ## Permissions
 
-The live site asks for **read** access only, when you pick a drive. It never asks for
-write access, because it has no code that writes to a drive.
+The live site asks for **read** access when you pick a drive. It asks for **write** access only
+in two cases: if you have switched automatic backups on, your browser's single "edit files"
+prompt appears when you pick the drive; otherwise, it appears when you press **Back up now**,
+**Restore** or **Delete** in Backups. Declining leaves the drive untouched. Permission lasts
+for the session; the browser asks again next time. Firefox, Safari and phones cannot write to
+a drive at all, so they are never asked.
 
-The editor build asks separately for **write** access the first time you save a playlist or
-create a backup — declining leaves the drive untouched. Permission lasts for the session;
-the browser re-asks next time.
+The editor build (`for-later`) asks for write access the first time you save a playlist.
 
 ## Reporting
 

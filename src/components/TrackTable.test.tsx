@@ -127,3 +127,42 @@ describe('TrackTable Key column', () => {
     });
   });
 });
+
+describe('a very large library', () => {
+  const many = Array.from({ length: 5000 }, (_, i) => ({
+    id: i + 1,
+    title: `Track ${i + 1}`,
+    artist: 'A',
+    album: 'B',
+    genre: '',
+    duration: 200,
+    bpm: 120,
+    key: '',
+    rating: 0,
+    bitrate: 320,
+    filePath: `/Contents/${i}.mp3`,
+    dateAdded: new Date(0),
+  }));
+
+  // Drawing every row made a 20,000-track library take four seconds to open
+  // and every keystroke in the search box redraw all of them.
+  it('draws only the rows near the screen, and keeps the scrollbar honest', () => {
+    const { container } = render(
+      <TrackTable tracks={many} sortColumn="title" sortDirection="asc" onSort={() => {}} hiddenColumns={[]} />
+    );
+    const drawn = container.querySelectorAll('tbody tr[data-row]').length;
+    expect(drawn).toBeGreaterThan(10);
+    expect(drawn).toBeLessThan(200);
+    // The spacer stands in for everything below, so the list is as tall as ever.
+    const spacer = container.querySelector('tbody tr[aria-hidden="true"]') as HTMLElement;
+    expect(parseFloat(spacer.style.height)).toBeGreaterThan(100_000);
+    expect(container.querySelector('table')!.getAttribute('aria-rowcount')).toBe('5001');
+  });
+
+  it('leaves an ordinary playlist exactly as it was: every row drawn', () => {
+    const { container } = render(
+      <TrackTable tracks={many.slice(0, 120)} sortColumn="title" sortDirection="asc" onSort={() => {}} hiddenColumns={[]} />
+    );
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(120);
+  });
+});

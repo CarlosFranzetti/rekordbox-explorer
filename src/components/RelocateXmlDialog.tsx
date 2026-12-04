@@ -78,7 +78,10 @@ export function RelocateXmlDialog() {
     a.href = url;
     a.download = relocatedName(fileName || 'rekordbox.xml');
     a.click();
-    URL.revokeObjectURL(url);
+    // Not at once: Safari and older Firefox can cancel a download whose URL
+    // is revoked before it has started, and this file cannot be regenerated
+    // without doing the work again.
+    setTimeout(() => URL.revokeObjectURL(url), 30_000);
   }
 
   if (!open) {

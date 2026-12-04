@@ -45,6 +45,13 @@ const PROBES: Record<string, { label: string; mimes: string[]; decodable: boolea
   opus: { label: 'Opus', mimes: ['audio/ogg; codecs="opus"'], decodable: false },
 };
 
+/**
+ * Extensions worth offering to play from a plain folder. Wider than what a
+ * given browser can decode on purpose: a file it cannot play should still be
+ * tappable, so that it can say why, by name.
+ */
+export const PLAYABLE_EXTENSIONS: ReadonlySet<string> = new Set(Object.keys(PROBES));
+
 export function extensionOf(path: string): string {
   return (path.split('.').pop() ?? '').toLowerCase();
 }

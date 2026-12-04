@@ -119,6 +119,10 @@ export function PlayerBar({
             if (scrubbing !== null) onSeek(scrubbing);
             setScrubbing(null);
           }}
+          // A touch drag the browser takes over for scrolling ends in a cancel,
+          // not an up. Without these the thumb stayed frozen where it was dropped.
+          onPointerCancel={() => setScrubbing(null)}
+          onBlur={() => setScrubbing(null)}
           aria-label="Seek"
           style={{ '--progress': `${percent}%` } as React.CSSProperties}
           className="player-range min-w-0 flex-1"

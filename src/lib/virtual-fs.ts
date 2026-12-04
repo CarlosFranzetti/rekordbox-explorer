@@ -10,8 +10,9 @@
  *
  * Only what this codebase calls is implemented: `getDirectoryHandle`,
  * `getFileHandle` -> `getFile`, `entries`/`values`/`keys`, `name`, `kind`.
- * Nothing here can write, and `create: true` is refused, so the "nothing is
- * ever written to the drive" rule holds for this path as well.
+ * Nothing here can write, and `create: true` is refused. That is also how the
+ * backup code knows a drive was opened read-only: this handle has no
+ * `removeEntry`, so `canWriteToDirectory` says no and backups are not offered.
  */
 
 const nfc = (s: string) => s.normalize('NFC');

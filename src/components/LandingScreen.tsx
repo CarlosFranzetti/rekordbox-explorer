@@ -1,11 +1,13 @@
-import { HardDrive, Usb, AlertCircle, Loader2, FileUp, CheckCircle, XCircle, Info } from 'lucide-react';
+import { FolderOpen, HardDrive, Usb, AlertCircle, Loader2, FileUp, CheckCircle, XCircle, Info } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import type { USBStatus, DriveReport } from '@/types/rekordbox';
 import { isFileSystemAccessSupported } from '@/hooks/useRekordbox';
 import { DonateSection } from '@/components/DonateSection';
 import { isDirectoryInputSupported } from '@/lib/virtual-fs';
+import { AUDIO_ACCEPT } from '@/lib/audio/loose';
 import { RelocateXmlDialog } from '@/components/RelocateXmlDialog';
+import { BackupsDialog } from '@/components/backup/BackupsDialog';
 
 interface LandingScreenProps {
   status: USBStatus;
@@ -17,6 +19,15 @@ interface LandingScreenProps {
   onFileInput?: (event: React.ChangeEvent<HTMLInputElement>) => void;
   folderInputRef?: React.RefObject<HTMLInputElement>;
   onFolderInput?: (event: React.ChangeEvent<HTMLInputElement>) => void;
+  /** Open any folder for browsing and playing, with no rekordbox library needed. */
+  onBrowseFolder?: () => void;
+  /** Browse the folder that was just found not to hold a library. */
+  onBrowseCurrentFolder?: () => void;
+  browseFilesInputRef?: React.RefObject<HTMLInputElement>;
+  onBrowseFilesInput?: (event: React.ChangeEvent<HTMLInputElement>) => void;
+  /** The drive that was just opened, if any - kept so a broken library can be restored. */
+  rootHandle?: FileSystemDirectoryHandle | null;
+  onReloadLibrary?: () => void;
 }
 
 function PlayerRow({ ok, label, detail }: { ok: boolean; label: string; detail: string }) {
@@ -109,7 +120,7 @@ export function CompatibilityInfo({ drive }: { drive: DriveReport }) {
   );
 }
 
-export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onSelectFile, fileInputRef, onFileInput, folderInputRef, onFolderInput }: LandingScreenProps) {
+export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onSelectFile, fileInputRef, onFileInput, folderInputRef, onFolderInput, onBrowseFolder, onBrowseCurrentFolder, browseFilesInputRef, onBrowseFilesInput, rootHandle, onReloadLibrary }: LandingScreenProps) {
   const supportsFileSystemAccess = isFileSystemAccessSupported();
   // Firefox and desktop Safari: no directory picker, but a directory input.
   const supportsFolderInput = !supportsFileSystemAccess && isDirectoryInputSupported() && !!folderInputRef;
@@ -127,6 +138,17 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
           accept=".pdb,application/octet-stream"
           onChange={onFileInput}
           className="hidden"
+        />
+      )}
+      {browseFilesInputRef && onBrowseFilesInput && (
+        <input
+          ref={browseFilesInputRef}
+          type="file"
+          multiple
+          accept={AUDIO_ACCEPT}
+          onChange={onBrowseFilesInput}
+          className="hidden"
+          data-browse-files
         />
       )}
       {folderInputRef && onFolderInput && (
@@ -220,6 +242,18 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
             </div>
           )}
 
+          {status.type === 'idle' && onBrowseFolder && (
+            <div className="space-y-1">
+              <Button onClick={onBrowseFolder} variant="outline" className="w-full gap-2">
+                <FolderOpen className="h-4 w-4" />
+                Browse and play any music folder
+              </Button>
+              <p className="text-center text-xs text-muted-foreground">
+                No rekordbox needed. Pick a folder, or a few tracks, and listen.
+              </p>
+            </div>
+          )}
+
           {status.type === 'loading' && (
             <div className="flex flex-col items-center gap-3 py-4">
               <Loader2 className="h-8 w-8 animate-spin text-primary" />
@@ -267,6 +301,12 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
                   <p className="mt-1 text-sm text-muted-foreground">{status.message}</p>
                 </div>
               </div>
+              {onBrowseCurrentFolder && (
+                <Button onClick={onBrowseCurrentFolder} className="w-full gap-2">
+                  <FolderOpen className="h-4 w-4" />
+                  Browse and play these files anyway
+                </Button>
+              )}
               <Button 
                 onClick={onReset} 
                 variant="outline"
@@ -318,6 +358,23 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
           </p>
 
           {(status.type === 'idle' || status.type === 'error' || status.type === 'invalid') && <RelocateXmlDialog />}
+
+          {/* A library that will not open is exactly when a backup on the drive matters. */}
+          {rootHandle && (status.type === 'error' || status.type === 'partial') && (
+            <div className="rounded-lg border bg-card p-3 text-sm">
+              <p className="text-muted-foreground">
+                If a backup made by this app is on the drive, you can put it back. Nothing is
+                replaced until you confirm.
+              </p>
+              <div className="mt-2">
+                <BackupsDialog
+                  root={rootHandle}
+                  onRestored={onReloadLibrary}
+                  triggerClassName="border border-border"
+                />
+              </div>
+            </div>
+          )}
 
           {/* The people using this are the test team. Ask them, where they are. */}
           <p className="text-center text-xs text-muted-foreground">

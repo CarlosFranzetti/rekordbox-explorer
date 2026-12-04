@@ -30,7 +30,6 @@ export async function findRekordboxDatabase(directoryHandle: FileSystemDirectory
     pioneerDir = await directoryHandle.getDirectoryHandle('PIONEER', { create: false });
   } catch (error) {
     // PIONEER folder not found
-    console.error('PIONEER folder not found:', error);
   }
 
   if (pioneerDir) {
@@ -117,7 +116,6 @@ export async function findRekordboxDatabase(directoryHandle: FileSystemDirectory
       }
     } catch (error) {
       // Folder doesn't exist, continue
-      console.error(`DJ software folder ${folder} not found:`, error);
     }
   }
 
@@ -162,14 +160,12 @@ export async function fullScanForDatabase(directoryHandle: FileSystemDirectoryHa
 function readDeviceSqlString(dataView: DataView, offset: number, bufferLength: number): string {
   // Security: Validate offset bounds
   if (offset >= bufferLength || offset < 0) {
-    console.error(`readDeviceSqlString: offset ${offset} out of bounds (buffer length: ${bufferLength})`);
     return '';
   }
   
   try {
     // Security: Check minimum space for header byte
     if (offset + 1 > bufferLength) {
-      console.error(`readDeviceSqlString: insufficient space for header at offset ${offset}`);
       return '';
     }
     
@@ -178,18 +174,15 @@ function readDeviceSqlString(dataView: DataView, offset: number, bufferLength: n
     if (lengthAndKind === 0x40) {
       // Long ASCII: 2-byte length follows, then 1 byte padding, then string
       if (offset + 4 >= bufferLength) {
-        console.error(`readDeviceSqlString: insufficient space for long ASCII at offset ${offset}`);
         return '';
       }
       const length = dataView.getUint16(offset + 1, true);
       
       // Security: Validate length is reasonable and within bounds
       if (length < 4 || length > 65535) {
-        console.error(`readDeviceSqlString: invalid long ASCII length ${length} at offset ${offset}`);
         return '';
       }
       if (offset + 4 + (length - 4) > bufferLength) {
-        console.error(`readDeviceSqlString: long ASCII string extends beyond buffer at offset ${offset}`);
         return '';
       }
       
@@ -198,18 +191,15 @@ function readDeviceSqlString(dataView: DataView, offset: number, bufferLength: n
     } else if (lengthAndKind === 0x90) {
       // UTF-16LE: 2-byte length follows, then 1 byte padding, then string
       if (offset + 4 >= bufferLength) {
-        console.error(`readDeviceSqlString: insufficient space for UTF-16LE at offset ${offset}`);
         return '';
       }
       const length = dataView.getUint16(offset + 1, true);
       
       // Security: Validate length is reasonable and within bounds
       if (length < 4 || length > 65535) {
-        console.error(`readDeviceSqlString: invalid UTF-16LE length ${length} at offset ${offset}`);
         return '';
       }
       if (offset + 4 + (length - 4) > bufferLength) {
-        console.error(`readDeviceSqlString: UTF-16LE string extends beyond buffer at offset ${offset}`);
         return '';
       }
       
@@ -221,11 +211,9 @@ function readDeviceSqlString(dataView: DataView, offset: number, bufferLength: n
       
       // Security: Validate length is reasonable and within bounds
       if (length < 1 || length > 127) {
-        console.error(`readDeviceSqlString: invalid short ASCII length ${length} at offset ${offset}`);
         return '';
       }
       if (offset + 1 + (length - 1) > bufferLength) {
-        console.error(`readDeviceSqlString: short ASCII string extends beyond buffer at offset ${offset}`);
         return '';
       }
       
@@ -234,7 +222,6 @@ function readDeviceSqlString(dataView: DataView, offset: number, bufferLength: n
     }
     return '';
   } catch (error) {
-    console.error('Error reading DeviceSQL string:', error);
     return '';
   }
 }
@@ -289,6 +276,7 @@ export async function parseRekordboxDatabaseFromFile(file: File): Promise<Rekord
   
   // Parse table pointers (starting at offset 28)
   const tables: TableInfo[] = [];
+  const seenTables = new Set<string>();
   let offset = 28;
   for (let i = 0; i < numTables && offset + 16 <= bufferLength; i++) {
     const type = dataView.getUint32(offset, true);
@@ -297,12 +285,17 @@ export async function parseRekordboxDatabaseFromFile(file: File): Promise<Rekord
     
     // Security: Validate page indices
     if (firstPage > bufferLength / lenPage || lastPage > bufferLength / lenPage) {
-      console.error(`Invalid page indices for table ${i}: first=${firstPage}, last=${lastPage}`);
       offset += 16;
       continue;
     }
     
-    tables.push({ type, firstPage, lastPage });
+    // A table listed twice would be walked twice. A crafted header can list
+    // the same long chain a thousand times and stall the tab for minutes.
+    const tableKey = `${type}:${firstPage}`;
+    if (!seenTables.has(tableKey)) {
+      seenTables.add(tableKey);
+      tables.push({ type, firstPage, lastPage });
+    }
     offset += 16;
   }
 
@@ -375,24 +368,27 @@ export async function parseRekordboxDatabaseFromFile(file: File): Promise<Rekord
     playlistMap.set(id, playlist);
   });
 
-  // Link children to parents
+  // Link children to parents. A playlist whose folder is missing — its row was
+  // on a page that never got written, or could not be read — is shown at the
+  // top level instead of vanishing with everything inside it. The tracks are
+  // still on the drive; losing the list they were in helps nobody.
+  const rootPlaylists: Playlist[] = [];
   playlistMap.forEach(playlist => {
-    if (playlist.parentId !== null) {
-      const parent = playlistMap.get(playlist.parentId);
-      if (parent) {
-        parent.children.push(playlist);
-      }
+    const parent = playlist.parentId !== null ? playlistMap.get(playlist.parentId) : undefined;
+    // A folder cannot contain itself; treat that as having no folder.
+    if (parent && parent !== playlist) {
+      parent.children.push(playlist);
+    } else {
+      playlist.parentId = null;
+      rootPlaylists.push(playlist);
     }
   });
 
-  // Get root playlists (no parent) and sort by original order
-  const rootPlaylists = Array.from(playlistMap.values())
-    .filter(p => p.parentId === null)
-    .sort((a, b) => {
-      const aOrder = playlistTree.get(a.id)?.sortOrder ?? 0;
-      const bOrder = playlistTree.get(b.id)?.sortOrder ?? 0;
-      return aOrder - bOrder;
-    });
+  // The order rekordbox and the players show, at every level — not just the top.
+  const bySortOrder = (a: Playlist, b: Playlist) =>
+    (playlistTree.get(a.id)?.sortOrder ?? 0) - (playlistTree.get(b.id)?.sortOrder ?? 0);
+  rootPlaylists.sort(bySortOrder);
+  playlistMap.forEach(playlist => playlist.children.sort(bySortOrder));
 
   return {
     tracks,
@@ -412,7 +408,6 @@ function parseTablePages(
   
   // Security: Validate initial page index (getUint32 is always >= 0)
   if (pageIndex * lenPage >= bufferLength) {
-    console.error(`parseTablePages: invalid initial page index ${pageIndex}`);
     return;
   }
   
@@ -422,13 +417,11 @@ function parseTablePages(
     
     // Security: Validate page offset and ensure full page is within bounds
     if (pageOffset + lenPage > bufferLength) {
-      console.error(`parseTablePages: page ${pageIndex} offset ${pageOffset} out of bounds`);
       break;
     }
     
     // Security: Check minimum page size for header (40 bytes)
     if (pageOffset + 40 > bufferLength) {
-      console.error(`parseTablePages: insufficient space for page header at offset ${pageOffset}`);
       break;
     }
     
@@ -450,16 +443,15 @@ function parseTablePages(
     const numRowOffsets = packedRowInfo & 0x1FFF; // Lower 13 bits (always >= 0)
     const pageFlags = dataView.getUint8(pageOffset + 27);
     
-    // Security: Validate numRowOffsets is reasonable
-    if (numRowOffsets > 2000) {
-      console.error(`parseTablePages: invalid numRowOffsets ${numRowOffsets} at page ${pageIndex}`);
-      break;
-    }
+    // An impossible row count means this one page is unreadable. Its rows are
+    // skipped, but the walk goes on: the page still says where the next one
+    // is, and ending here used to discard every intact page after it.
+    const rowCountPlausible = numRowOffsets <= 2000;
     
     // Check if this is a data page (bit 0x40 not set means it's a data page)
     const isDataPage = (pageFlags & 0x40) === 0;
     
-    if (isDataPage && pageType === table.type && numRowOffsets > 0) {
+    if (rowCountPlausible && isDataPage && pageType === table.type && numRowOffsets > 0) {
       // Row index is built backwards from end of page
       // Each row group can hold up to 16 rows
       const numRowGroups = Math.ceil(numRowOffsets / 16);
@@ -470,7 +462,6 @@ function parseTablePages(
         
         // Security: Validate groupBase is within page bounds
         if (groupBase < pageOffset || groupBase > pageOffset + lenPage) {
-          console.error(`parseTablePages: invalid groupBase ${groupBase} for group ${groupIndex}`);
           continue;
         }
         
@@ -489,7 +480,6 @@ function parseTablePages(
           
           // Security: Validate ofsRowPos is within bounds
           if (ofsRowPos < pageOffset + 40 || ofsRowPos + 2 > pageOffset + lenPage) {
-            console.error(`parseTablePages: invalid ofsRowPos ${ofsRowPos} for row ${rowIndex}`);
             continue;
           }
           
@@ -498,7 +488,6 @@ function parseTablePages(
           
           // Security: Validate rowBase is within page bounds
           if (rowBase < pageOffset + 40 || rowBase >= pageOffset + lenPage) {
-            console.error(`parseTablePages: invalid rowBase ${rowBase} for row ${rowIndex}`);
             continue;
           }
           
@@ -506,7 +495,6 @@ function parseTablePages(
             rowCallback(rowBase, pageType);
           } catch (error) {
             // Skip malformed rows
-            console.error('Error parsing row at offset', rowBase, ':', error);
           }
         }
       }
@@ -521,7 +509,6 @@ function parseTablePages(
     
     // Security: Prevent infinite loops
     if (visitedPages.size > 10000) {
-      console.error('parseTablePages: too many pages visited, possible infinite loop');
       break;
     }
     
@@ -542,7 +529,6 @@ function parseSimpleRow(
 ) {
   // Security: Validate minimum row size
   if (rowBase + 10 > bufferLength) {
-    console.error(`parseSimpleRow: insufficient space at offset ${rowBase}`);
     return;
   }
   
@@ -551,7 +537,6 @@ function parseSimpleRow(
       // Artist row: subtype (u16), index_shift (u16), id (u32), 0x03 (u8), ofs_name_near (u8)
       // Security: Validate space for artist row (minimum 10 bytes)
       if (rowBase + 10 > bufferLength) {
-        console.error(`parseSimpleRow: insufficient space for artist row at offset ${rowBase}`);
         return;
       }
       
@@ -560,7 +545,6 @@ function parseSimpleRow(
       
       // Security: Validate ID is reasonable (getUint32 always returns 0-0xFFFFFFFF)
       if (id === 0) {
-        console.error(`parseSimpleRow: invalid artist ID ${id}`);
         return;
       }
       
@@ -568,7 +552,6 @@ function parseSimpleRow(
       if ((subtype & 0x04) === 0x04) {
         // Long offset at row + 0x0a
         if (rowBase + 0x0c > bufferLength) {
-          console.error(`parseSimpleRow: insufficient space for long offset at ${rowBase + 0x0a}`);
           return;
         }
         nameOffset = dataView.getUint16(rowBase + 0x0a, true);
@@ -578,7 +561,6 @@ function parseSimpleRow(
       
       // Security: Validate nameOffset is within reasonable range (getUint16/getUint8 are always >= 0)
       if (nameOffset > 10000) {
-        console.error(`parseSimpleRow: invalid name offset ${nameOffset} for artist`);
         return;
       }
       
@@ -650,7 +632,6 @@ function parseSimpleRow(
     case PAGE_TYPE_GENRES: {
       // Genre row: id (u32), name (device_sql_string)
       if (rowBase + 4 > bufferLength) {
-        console.error(`parseSimpleRow: insufficient space for genre row at offset ${rowBase}`);
         return;
       }
       
@@ -658,7 +639,6 @@ function parseSimpleRow(
       
       // Security: Validate ID is reasonable (getUint32 always returns 0-0xFFFFFFFF)
       if (id === 0) {
-        console.error(`parseSimpleRow: invalid genre ID ${id}`);
         return;
       }
       
@@ -669,7 +649,6 @@ function parseSimpleRow(
     case PAGE_TYPE_KEYS: {
       // Key row: id (u32), id2 (u32), name (device_sql_string)
       if (rowBase + 8 > bufferLength) {
-        console.error(`parseSimpleRow: insufficient space for key row at offset ${rowBase}`);
         return;
       }
       
@@ -677,7 +656,6 @@ function parseSimpleRow(
       
       // Security: Validate ID is reasonable (getUint32 always returns 0-0xFFFFFFFF)
       if (id === 0) {
-        console.error(`parseSimpleRow: invalid key ID ${id}`);
         return;
       }
       
@@ -688,7 +666,6 @@ function parseSimpleRow(
     case PAGE_TYPE_LABELS: {
       // Label row: id (u32), name (device_sql_string)
       if (rowBase + 4 > bufferLength) {
-        console.error(`parseSimpleRow: insufficient space for label row at offset ${rowBase}`);
         return;
       }
       
@@ -696,7 +673,6 @@ function parseSimpleRow(
       
       // Security: Validate ID is reasonable (getUint32 always returns 0-0xFFFFFFFF)
       if (id === 0) {
-        console.error(`parseSimpleRow: invalid label ID ${id}`);
         return;
       }
       
@@ -715,7 +691,6 @@ function parsePlaylistTreeRow(
 ) {
   // Security: Validate minimum row size
   if (rowBase + 20 > bufferLength) {
-    console.error(`parsePlaylistTreeRow: insufficient space at offset ${rowBase}`);
     return;
   }
   
@@ -727,15 +702,16 @@ function parsePlaylistTreeRow(
   
   // Security: Validate IDs are reasonable (getUint32 always returns 0-0xFFFFFFFF)
   if (id === 0) {
-    console.error(`parsePlaylistTreeRow: invalid playlist ID ${id}`);
     return;
   }
   
   const name = readDeviceSqlString(dataView, rowBase + 20, bufferLength);
   
-  if (name && id > 0) {
+  // A name that cannot be decoded still names a real playlist. Dropping the
+  // row would take the playlist, and for a folder everything in it, off screen.
+  if (id > 0) {
     playlistTree.set(id, {
-      name,
+      name: name || 'Untitled',
       parentId,
       isFolder: rawIsFolder !== 0,
       sortOrder
@@ -751,7 +727,6 @@ function parsePlaylistEntryRow(
 ) {
   // Security: Validate minimum row size
   if (rowBase + 12 > bufferLength) {
-    console.error(`parsePlaylistEntryRow: insufficient space at offset ${rowBase}`);
     return;
   }
   
@@ -762,11 +737,9 @@ function parsePlaylistEntryRow(
   
   // Security: Validate IDs are reasonable and positive (getUint32 always returns 0-0xFFFFFFFF)
   if (playlistId === 0) {
-    console.error(`parsePlaylistEntryRow: invalid playlist ID ${playlistId}`);
     return;
   }
   if (trackId === 0) {
-    console.error(`parsePlaylistEntryRow: invalid track ID ${trackId}`);
     return;
   }
   
@@ -826,7 +799,6 @@ function parseTrackRow(
 
   // Security: Validate minimum row size (0x86 = 134 bytes)
   if (rowBase + 0x86 > bufferLength) {
-    console.error(`parseTrackRow: insufficient space at offset ${rowBase}`);
     return;
   }
   
@@ -860,7 +832,6 @@ function parseTrackRow(
     
     // Security: Validate offset is within reasonable range (getUint16 returns 0-65535)
     if (offset > 10000) {
-      console.error(`parseTrackRow: invalid string offset ${offset} at index ${i} for track ${id}`);
       ofsStrings.push(0);
     } else {
       ofsStrings.push(offset);
@@ -918,7 +889,6 @@ export async function listDirectory(directoryHandle: FileSystemDirectoryHandle):
         const file = await (handle as FileSystemFileHandle).getFile();
         entry.size = file.size;
       } catch (error) {
-        console.error('Error getting file size for', name, ':', error);
         entry.size = 0;
       }
     }

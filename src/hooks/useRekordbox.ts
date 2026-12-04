@@ -13,6 +13,16 @@ import { checkDrive, describeCompatibility, comparePlaylists } from '@/lib/libra
 import { readOneLibraryFromDrive } from '@/lib/onelibrary/load';
 import { createVirtualRoot, isDirectoryInputSupported, looksLikeDirectoryPick } from '@/lib/virtual-fs';
 import { addLooseFiles, type LooseAudio } from '@/lib/audio/loose';
+import { getSettings } from '@/hooks/useSettings';
+import { canWriteToDirectory, supportsWriteAccess } from '@/lib/usb/fs';
+import { runAutoBackup } from '@/lib/usb/auto-backup';
+import type { RekordboxDatabase } from '@/types/rekordbox';
+
+function countPlaylists(playlists: Playlist[]): number {
+  let n = 0;
+  for (const p of playlists) n += (p.isFolder ? 0 : 1) + countPlaylists(p.children);
+  return n;
+}
 
 // Check if File System Access API is supported
 export function isFileSystemAccessSupported(): boolean {
@@ -34,6 +44,62 @@ export function useRekordbox() {
   const [sortColumn, setSortColumn] = useState<SortColumn>('title');
   const [sortDirection, setSortDirection] = useState<SortDirection>('asc');
   const { toast } = useToast();
+
+  // Runs after the library is on screen. It can only ever add a toast: a backup
+  // that fails must not be able to take away a library that loaded.
+  const autoBackupAfterLoad = useCallback(
+    async (handle: FileSystemDirectoryHandle, database: RekordboxDatabase) => {
+      try {
+        const { autoBackup, backupLimit } = getSettings();
+        if (!autoBackup || !canWriteToDirectory(handle)) return;
+
+        const outcome = await runAutoBackup({
+          root: handle,
+          trackCount: database.tracks.length,
+          playlistCount: countPlaylists(database.playlists),
+          limit: backupLimit,
+        });
+
+        switch (outcome.kind) {
+          case 'created':
+            toast({
+              title: 'Backup saved on the drive',
+              description:
+                (outcome.verifiedVaults.length === 2
+                  ? 'Two verified copies of your library are now on the drive.'
+                  : 'One verified copy is on the drive; the second location could not be written.') +
+                (outcome.notRotatedBecause
+                  ? ` Older backups were all kept, because ${outcome.notRotatedBecause}.`
+                  : '') +
+                ' Open Backups to see or restore them.',
+            });
+            break;
+          case 'skipped':
+            if (outcome.reason === 'no-write-access' || outcome.reason === 'no-database') break;
+            toast({ title: 'Library loaded; no backup was made', description: outcome.message });
+            break;
+          case 'failed':
+            toast({
+              title: 'Library loaded, but the backup did not happen',
+              description: `Your library is fine and the library files on the drive were not changed. ${outcome.message} Open Backups to try again.`,
+              variant: 'destructive',
+            });
+            break;
+          default:
+            // Already backed up. Nothing to say.
+            break;
+        }
+      } catch (error) {
+        console.error('Automatic backup error:', error);
+        toast({
+          title: 'Library loaded, but the backup did not happen',
+          description: 'Your library is fine and the library files on the drive were not changed. Open Backups to try again.',
+          variant: 'destructive',
+        });
+      }
+    },
+    [toast]
+  );
 
   // Everything after "which folder?" is the same whether the folder came from
   // the File System Access picker or from a directory input, so the picker is
@@ -135,6 +201,9 @@ export function useRekordbox() {
             description: `Successfully loaded ${mergedDb.tracks.length} tracks from Rekordbox database.`,
             variant: 'default',
           });
+
+          // After the library is showing, never before.
+          void autoBackupAfterLoad(handle, mergedDb);
         } catch (parseError) {
           console.error('Parse error:', parseError);
 
@@ -219,11 +288,88 @@ export function useRekordbox() {
         message: errorMessage
       });
     }
-  }, [toast]);
+  }, [toast, autoBackupAfterLoad]);
+
+  // Any folder at all, with no rekordbox library needed: straight to the file
+  // browser, where audio files play. The same one hidden directory input serves
+  // this and the library route, so a flag records which was asked for — set by
+  // both callers, because a cancelled pick fires no event to clear it.
+  const browseOnlyRef = useRef(false);
+  const browseFilesInputRef = useRef<HTMLInputElement>(null);
+
+  const openFilesOnly = useCallback(async (handle: FileSystemDirectoryHandle) => {
+    setRootHandle(handle);
+    setCurrentDirectory(handle);
+    setDirectoryPath([handle.name]);
+    setSelectedPlaylist(null);
+    setFileEntries(await listDirectory(handle));
+    setStatus({
+      type: 'valid',
+      database: { tracks: [], playlists: [] },
+      libraries: { hasLegacy: false, hasPlus: false },
+      filesOnly: true,
+    });
+  }, []);
+
+  const failToOpen = useCallback((error: unknown) => {
+    if (error instanceof Error && error.name === 'AbortError') {
+      setStatus({ type: 'idle' });
+      return;
+    }
+    setStatus({
+      type: 'error',
+      message:
+        'That folder could not be opened. Nothing in it was changed. Check the drive is still connected, then try again.',
+    });
+  }, []);
+
+  const browseFolder = useCallback(async () => {
+    if ('showDirectoryPicker' in window) {
+      try {
+        await openFilesOnly(await window.showDirectoryPicker({ mode: 'read' }));
+      } catch (error) {
+        failToOpen(error);
+      }
+      return;
+    }
+    if (isDirectoryInputSupported() && folderInputRef.current) {
+      browseOnlyRef.current = true;
+      folderInputRef.current.click();
+      return;
+    }
+    // No way to pick a folder at all (older iPhones): pick the tracks instead.
+    browseFilesInputRef.current?.click();
+  }, [openFilesOnly, failToOpen]);
+
+  const handleBrowseFilesInput = useCallback(async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const picked = Array.from(event.target.files ?? []);
+    event.target.value = '';
+    if (picked.length === 0) return;
+    try {
+      // Loose files simply become the contents of the root.
+      await openFilesOnly(createVirtualRoot(picked));
+    } catch (error) {
+      failToOpen(error);
+    }
+  }, [openFilesOnly, failToOpen]);
+
+  /** The folder already open turned out not to hold a library. Browse it anyway. */
+  const browseCurrentFolder = useCallback(async () => {
+    if (!rootHandle) return;
+    try {
+      await openFilesOnly(rootHandle);
+    } catch (error) {
+      failToOpen(error);
+    }
+  }, [rootHandle, openFilesOnly, failToOpen]);
 
   const selectFolder = useCallback(async () => {
+    browseOnlyRef.current = false;
     if ('showDirectoryPicker' in window) {
-      await openFolder(() => window.showDirectoryPicker({ mode: 'read' }));
+      // Read-write only when automatic backups are on. The click that got us here
+      // is the user gesture, so this is the one prompt there will be.
+      const mode = getSettings().autoBackup && supportsWriteAccess() ? 'readwrite' : 'read';
+      await openFolder(() => window.showDirectoryPicker({ mode }));
       return;
     }
     // Firefox and desktop Safari have no directory picker, but they do have
@@ -238,6 +384,13 @@ export function useRekordbox() {
         'This browser cannot open a folder. Pick the export.pdb file on its own instead — it is in PIONEER/rekordbox on the drive.',
     });
   }, [openFolder]);
+
+  // Read the same drive again, e.g. after a restore replaced the library files.
+  const reloadLibrary = useCallback(async () => {
+    if (!rootHandle) return;
+    setSelectedPlaylist(null);
+    await openFolder(async () => rootHandle);
+  }, [rootHandle, openFolder]);
 
   const addAudioFiles = useCallback((files: ArrayLike<File>) => {
     setLooseAudio((current) => addLooseFiles(current, files));
@@ -298,21 +451,27 @@ export function useRekordbox() {
       let mergedDb = baseDb;
 
       if (!isSmallScreen && exportFile && exportExtFile) {
-        const extDb = await parseRekordboxDatabaseFromFile(exportExtFile);
-        const extById = new Map(extDb.tracks.map((t) => [t.id, t] as const));
+        // The extension file only fills gaps. A broken or empty one must not
+        // cost the library that loaded perfectly well without it.
+        try {
+          const extDb = await parseRekordboxDatabaseFromFile(exportExtFile);
+          const extById = new Map(extDb.tracks.map((t) => [t.id, t] as const));
 
-        mergedDb = {
-          ...baseDb,
-          tracks: baseDb.tracks.map((t) => {
-            const ext = extById.get(t.id);
-            if (!ext) return t;
-            return {
-              ...t,
-              bpm: t.bpm > 0 ? t.bpm : ext.bpm,
-              genre: t.genre ? t.genre : ext.genre,
-            };
-          }),
-        };
+          mergedDb = {
+            ...baseDb,
+            tracks: baseDb.tracks.map((t) => {
+              const ext = extById.get(t.id);
+              if (!ext) return t;
+              return {
+                ...t,
+                bpm: t.bpm > 0 ? t.bpm : ext.bpm,
+                genre: t.genre ? t.genre : ext.genre,
+              };
+            }),
+          };
+        } catch {
+          mergedDb = baseDb;
+        }
       }
 
       // Anything else picked alongside the database is taken to be audio, so
@@ -359,6 +518,17 @@ export function useRekordbox() {
     const picked = Array.from(event.target.files ?? []);
     event.target.value = '';
     if (picked.length === 0) return;
+    if (browseOnlyRef.current) {
+      browseOnlyRef.current = false;
+      // Loose files (a phone that cannot pick a folder) simply become the
+      // contents of the root, so they can be browsed and played the same way.
+      try {
+        await openFilesOnly(createVirtualRoot(picked));
+      } catch (error) {
+        failToOpen(error);
+      }
+      return;
+    }
     // A browser that ignores `webkitdirectory` answers with plain files. Those
     // carry no folder structure, so they go down the single-file route.
     if (!looksLikeDirectoryPick(picked)) {
@@ -366,7 +536,7 @@ export function useRekordbox() {
       return;
     }
     await openFolder(async () => createVirtualRoot(picked));
-  }, [loadFromFiles, openFolder]);
+  }, [loadFromFiles, openFolder, openFilesOnly, failToOpen]);
 
   const triggerFileInput = useCallback(() => {
     fileInputRef.current?.click();
@@ -579,7 +749,12 @@ export function useRekordbox() {
     triggerFileInput,
     folderInputRef,
     handleFolderInput,
+    browseFolder,
+    browseCurrentFolder,
+    browseFilesInputRef,
+    handleBrowseFilesInput,
     looseAudio,
-    addAudioFiles
+    addAudioFiles,
+    reloadLibrary
   };
 }

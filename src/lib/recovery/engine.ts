@@ -133,6 +133,9 @@ export function readEngineLibrary(image: Uint8Array): EngineLibrary {
     members.set(e.listId, list);
   }
 
+  // Looked up once per playlist; scanning the list each time was quadratic.
+  const parentIds = new Set(enginePlaylists.map((q) => q.parentListId));
+
   const flat = new Map<number, Playlist>();
   for (const p of enginePlaylists) {
     flat.set(p.id, {
@@ -141,7 +144,7 @@ export function readEngineLibrary(image: Uint8Array): EngineLibrary {
       parentListId: undefined,
       parentId: p.parentListId && p.parentListId !== 0 ? p.parentListId : null,
       // Engine has no folder flag: a list with children behaves as one.
-      isFolder: enginePlaylists.some((q) => q.parentListId === p.id),
+      isFolder: parentIds.has(p.id),
       children: [],
       trackIds: members.get(p.id) ?? [],
     } as Playlist);

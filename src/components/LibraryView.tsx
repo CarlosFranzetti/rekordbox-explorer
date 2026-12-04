@@ -1,10 +1,11 @@
-import { useState, useEffect, useRef } from 'react';
+import { useCallback, useDeferredValue, useState, useEffect, useMemo, useRef } from 'react';
 import { FileDown } from 'lucide-react';
 import { PlaylistSidebar } from './PlaylistSidebar';
 import { TrackTable } from './TrackTable';
 import { PlayerBar } from './PlayerBar';
 import { useAudition } from '@/hooks/useAudition';
 import { FileBrowser } from './FileBrowser';
+import { tracksFromFolder } from '@/lib/audio/folder-tracks';
 import { SearchBar } from './SearchBar';
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable';
 import { Button } from '@/components/ui/button';
@@ -20,6 +21,8 @@ interface LibraryViewProps {
   database: RekordboxDatabase;
   libraries?: LibraryPresence;
   drive?: DriveReport;
+  /** A plain folder with no rekordbox library: open on the file browser. */
+  filesOnly?: boolean;
   rootHandle?: FileSystemDirectoryHandle | null;
   /** Audio picked file by file, for browsers that cannot open the drive. */
   looseAudio?: LooseAudio;
@@ -38,12 +41,15 @@ interface LibraryViewProps {
   onNavigateUp: () => void;
   onLoadFileEntries: () => void;
   onReset: () => void;
+  /** Read the drive again, e.g. after a restore replaced its library files. */
+  onReloadLibrary?: () => void;
 }
 
 export function LibraryView({
   database,
   libraries,
   drive,
+  filesOnly,
   rootHandle,
   looseAudio,
   onAddAudio,
@@ -60,16 +66,19 @@ export function LibraryView({
   onNavigateToDirectory,
   onNavigateUp,
   onLoadFileEntries,
-  onReset
+  onReset,
+  onReloadLibrary
 }: LibraryViewProps) {
-  const [viewMode, setViewMode] = useState<ViewMode>('library');
+  const [viewMode, setViewMode] = useState<ViewMode>(filesOnly ? 'files' : 'library');
   const { 
     colorScheme, 
     fontSize, 
     setColorScheme, 
     setFontSize,
     hiddenColumns,
-    toggleColumnVisibility
+    toggleColumnVisibility,
+    autoBackup,
+    setAutoBackup
   } = useSettings();
   const { toast } = useToast();
 
@@ -102,7 +111,18 @@ export function LibraryView({
   // The queue is whatever is on screen, so next/previous follow the sort and
   // filter the user is actually looking at.
   const [musicFolder, setMusicFolder] = useState<FileSystemDirectoryHandle | null>(null);
-  const audition = useAudition(musicFolder ?? rootHandle ?? null, filteredTracks, looseAudio);
+  // In the file browser the audio files of the folder on screen are the
+  // queue, so next and previous walk the folder the way they walk a playlist.
+  const fileTracks = useMemo(() => tracksFromFolder(fileEntries, directoryPath), [fileEntries, directoryPath]);
+  const browsing = viewMode === 'files';
+  const audition = useAudition(
+    // Files are addressed from the folder that was opened, so the browser
+    // always plays from it — a separately connected music folder is for
+    // library tracks only.
+    browsing ? rootHandle ?? null : musicFolder ?? rootHandle ?? null,
+    browsing ? fileTracks : filteredTracks,
+    looseAudio
+  );
   const musicFolderInputRef = useRef<HTMLInputElement>(null);
   const canConnectFolder = 'showDirectoryPicker' in window || isDirectoryInputSupported();
   const connectMusicFolder = async () => {
@@ -121,6 +141,12 @@ export function LibraryView({
       });
     }
   };
+  // The table lags a keystroke behind on purpose: the search box stays
+  // responsive and the rows are redrawn when React has a moment.
+  const tableTracks = useDeferredValue(filteredTracks);
+  // Stable, so the memoised table is not redrawn on every position tick.
+  const play = audition.play;
+  const playTrack = useCallback((track: Track) => void play(track), [play]);
   const audioInputRef = useRef<HTMLInputElement>(null);
   const [musicPromptDismissed, setMusicPromptDismissed] = useState(false);
   const needsMusicFolder = canConnectFolder && !rootHandle && !musicFolder &&
@@ -146,6 +172,9 @@ export function LibraryView({
             onFontSizeChange={setFontSize}
             hiddenColumns={hiddenColumns}
             onToggleColumn={toggleColumnVisibility}
+            autoBackup={autoBackup}
+            onAutoBackupChange={setAutoBackup}
+            onReloadLibrary={onReloadLibrary}
           />
         </ResizablePanel>
 
@@ -199,11 +228,21 @@ export function LibraryView({
             </header>
 
             <main className="flex-1 overflow-hidden" style={{ paddingBottom: 'var(--player-h, 0px)' }}>
-              {viewMode === 'library' ? (
+              {viewMode === 'library' && filesOnly ? (
+                <div className="flex h-full items-center justify-center p-6 text-center text-sm text-muted-foreground">
+                  <p>
+                    This folder has no rekordbox library, so there are no playlists to show.
+                    <br />
+                    <button className="mt-2 text-primary underline-offset-2 hover:underline" onClick={() => setViewMode('files')}>
+                      Browse and play its files
+                    </button>
+                  </p>
+                </div>
+              ) : viewMode === 'library' ? (
                 <TrackTable
-                  onPlay={(t) => void audition.play(t)}
+                  onPlay={playTrack}
                   nowPlayingId={audition.track?.id ?? null}
-                  tracks={filteredTracks}
+                  tracks={tableTracks}
                   sortColumn={sortColumn}
                   sortDirection={sortDirection}
                   onSort={onSort}
@@ -211,6 +250,15 @@ export function LibraryView({
                 />
               ) : (
                 <FileBrowser
+                  onPlay={(name) => {
+                    const track = fileTracks.find((t) => t.title === name);
+                    if (track) void audition.play(track);
+                  }}
+                  nowPlaying={
+                    audition.track && fileTracks.some((t) => t.id === audition.track!.id && t.filePath === audition.track!.filePath)
+                      ? audition.track.title
+                      : null
+                  }
                   entries={fileEntries}
                   path={directoryPath}
                   onNavigate={onNavigateToDirectory}
