@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { decodeAiff, isAiff, type DecodedAudio } from '@/lib/audio/aiff';
-import { decodeWav, isWav } from '@/lib/audio/wav';
+import { decodePcmChunk, probePcmBlob, readRange, type PcmLayout } from '@/lib/audio/pcm-stream';
 import { formatFor, unsupportedMessage } from '@/lib/audio/formats';
 import { AudioFileAccessError, fileAtPath } from '@/lib/audio/file';
 import { findLoose, type LooseAudio } from '@/lib/audio/loose';
@@ -13,18 +12,61 @@ import type { Track } from '@/types/rekordbox';
  *
  * - **`<audio>`** for anything the browser decodes itself (MP3, FLAC, WAV, M4A).
  *   Streams, so a 60 MB file starts instantly and costs no memory.
- * - **Web Audio** for AIFF, which Chrome cannot decode at all. `aiff.ts` turns
- *   it into float samples and this plays them through an `AudioBufferSourceNode`.
+ * - **Web Audio, streamed** for AIFF and the WAVs the browser refuses. Chrome
+ *   cannot decode AIFF at all, and Chrome is the only browser that can open a
+ *   USB folder, so on a vinyl-leaning library that is most of the collection.
+ *   `pcm-stream.ts` finds the audio from the header alone; this hook then reads
+ *   it in small windows, converts each to an `AudioBuffer`, and schedules them
+ *   back to back on the context clock. Playback starts after about one second
+ *   of audio has been read — not after the whole file — and memory stays at a
+ *   few seconds of floats however large the file is.
  *
- * The split matters because of an awkward bind: the File System Access API is
- * Chrome-only, and Chrome is precisely the browser that will not play AIFF. On
- * a vinyl-leaning library that is most of the collection.
+ * Gaplessness: every chunk is started at a time computed from the integer frame
+ * it begins at (`anchorWhen + (frame - anchorFrame) / rate`), never by adding
+ * up durations or reading the wall clock, so rounding cannot accumulate. The
+ * context is created at the file's own sample rate where the browser allows
+ * it, so no buffer is resampled on its own and chunk edges stay exact.
  *
- * A buffer source cannot be paused, only stopped, so position is tracked by
- * hand: remember where playback started in context time, and recreate the node
- * on resume. That is the standard shape and the reason this hook is not simply
- * a wrapper around `<audio>`.
+ * A buffer source cannot be paused, only stopped, so pause and seek both stop
+ * everything scheduled and restart the scheduler at a frame-aligned offset.
  */
+
+/** First window is short so sound starts fast; later ones are cheap to read in bulk. */
+const FIRST_CHUNK_SECONDS = 1;
+const CHUNK_SECONDS = 5;
+/** Keep this much audio scheduled ahead of the playhead. */
+const AHEAD_SECONDS = 15;
+const TOP_UP_MS = 500;
+/** Slack between "now" and the first sample, so it is never scheduled in the past. */
+const START_LEAD_SECONDS = 0.03;
+
+/** One streamed decode in flight or paused. Everything the scheduler needs. */
+interface Stream {
+  file: File;
+  layout: PcmLayout;
+  ctx: AudioContext;
+  /** Frame at which the clock below was anchored. */
+  anchorFrame: number;
+  /** Context time at which `anchorFrame` plays; meaningless until `anchored`. */
+  anchorWhen: number;
+  anchored: boolean;
+  /** Next frame to read and schedule. */
+  readFrame: number;
+  chunks: number;
+  /** Generation of the pump currently running, so a stale one cannot clear a newer one's flag. */
+  pumpingGen: number | null;
+  nodes: Set<AudioBufferSourceNode>;
+  timer: ReturnType<typeof setInterval> | null;
+  /** Where playback resumes from while paused (or stopped at the end). */
+  resumeFrame: number;
+}
+
+/** Frame under the playhead right now, from the context clock. */
+function frameNow(st: Stream): number {
+  if (!st.anchored) return st.anchorFrame;
+  const elapsed = Math.max(0, st.ctx.currentTime - st.anchorWhen);
+  return Math.min(st.layout.frames, st.anchorFrame + elapsed * st.layout.sampleRate);
+}
 
 export interface AuditionState {
   track: Track | null;
@@ -64,30 +106,38 @@ export function useAudition(
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const objectUrlRef = useRef<string | null>(null);
   const ctxRef = useRef<AudioContext | null>(null);
-  const sourceRef = useRef<AudioBufferSourceNode | null>(null);
-  const bufferRef = useRef<AudioBuffer | null>(null);
-  /** Context time at which the current segment started, minus its offset. */
-  const startedAtRef = useRef(0);
-  const offsetRef = useRef(0);
+  const streamRef = useRef<Stream | null>(null);
+  /**
+   * Bumped by every play, seek, pause, resume and teardown. Each async step
+   * captures it and gives up if it has moved, so a slow read for an old track
+   * can never schedule audio over the new one.
+   */
+  const genRef = useRef(0);
   const rafRef = useRef<number | null>(null);
 
   const index = track ? queue.findIndex((t) => t.id === track.id) : -1;
 
-  const stopBufferSource = useCallback(() => {
-    if (sourceRef.current) {
+  /** Stop the scheduler and every source already handed to the context. */
+  const haltStream = useCallback(() => {
+    genRef.current += 1;
+    const st = streamRef.current;
+    if (!st) return;
+    if (st.timer !== null) clearInterval(st.timer);
+    st.timer = null;
+    for (const node of st.nodes) {
       try {
-        sourceRef.current.onended = null;
-        sourceRef.current.stop();
+        node.onended = null;
+        node.stop();
       } catch {
         // Already stopped; nothing to do.
       }
-      sourceRef.current = null;
     }
+    st.nodes.clear();
   }, []);
 
   const teardown = useCallback(() => {
-    stopBufferSource();
-    bufferRef.current = null;
+    haltStream();
+    streamRef.current = null;
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.removeAttribute('src');
@@ -101,17 +151,17 @@ export function useAudition(
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
     }
-  }, [stopBufferSource]);
+  }, [haltStream]);
 
   // Drive the position readout for the Web Audio path, which has no timeupdate.
+  // `bufferRun` restarts it when a decoded track starts while another is
+  // already playing, which leaves `playing` true throughout.
   useEffect(() => {
-    if (!playing || !bufferRef.current || !ctxRef.current) return;
+    if (!playing || !streamRef.current) return;
     const tick = () => {
-      const ctx = ctxRef.current;
-      const buffer = bufferRef.current;
-      if (!ctx || !buffer) return;
-      const elapsed = ctx.currentTime - startedAtRef.current;
-      setPosition(Math.min(elapsed, buffer.duration));
+      const st = streamRef.current;
+      if (!st) return;
+      setPosition(frameNow(st) / st.layout.sampleRate);
       rafRef.current = requestAnimationFrame(tick);
     };
     rafRef.current = requestAnimationFrame(tick);
@@ -123,33 +173,165 @@ export function useAudition(
 
   useEffect(() => teardown, [teardown]);
 
-  const startBufferAt = useCallback((seconds: number) => {
-    const ctx = ctxRef.current;
-    const buffer = bufferRef.current;
-    if (!ctx || !buffer) return;
-    stopBufferSource();
-    const node = ctx.createBufferSource();
-    node.buffer = buffer;
-    node.connect(ctx.destination);
-    node.onended = () => {
-      // Distinguish "reached the end" from "stopped for a seek".
-      if (sourceRef.current === node) {
-        sourceRef.current = null;
-        setPlaying(false);
-        setPosition(buffer.duration);
+  /**
+   * Read, decode and schedule windows until `AHEAD_SECONDS` are queued. Single
+   * flight per stream; `gen` ends it the moment anything newer starts.
+   */
+  const pump = useCallback(
+    async (st: Stream, gen: number) => {
+      if (st.pumpingGen === gen) return;
+      st.pumpingGen = gen;
+      const { layout, ctx } = st;
+      const rate = layout.sampleRate;
+      try {
+        while (genRef.current === gen && st.readFrame < layout.frames) {
+          if (st.anchored) {
+            const ahead = st.anchorWhen + (st.readFrame - st.anchorFrame) / rate - ctx.currentTime;
+            if (ahead >= AHEAD_SECONDS) break;
+          }
+          const want = Math.round((st.chunks === 0 ? FIRST_CHUNK_SECONDS : CHUNK_SECONDS) * rate);
+          const n = Math.min(want, layout.frames - st.readFrame);
+          const from = layout.dataOffset + st.readFrame * layout.frameBytes;
+          const bytes = await readRange(st.file, from, from + n * layout.frameBytes);
+          if (genRef.current !== gen) return;
+          const got = Math.floor(bytes.length / layout.frameBytes);
+          if (got <= 0) {
+            // The file ended early or was unplugged. Treat what was played as the whole.
+            st.readFrame = layout.frames;
+            if (st.nodes.size === 0) throw new Error('This track could not be read from the drive.');
+            break;
+          }
+          const planar = decodePcmChunk(bytes, layout);
+          const buffer = ctx.createBuffer(layout.channels, got, rate);
+          for (let c = 0; c < layout.channels; c++) buffer.getChannelData(c).set(planar[c]);
+
+          if (ctx.state === 'suspended') await ctx.resume();
+          if (genRef.current !== gen) return;
+
+          // Re-anchor on the first chunk, and after an underrun (a slow drive
+          // let the queue run dry), so a late chunk starts now, not in the past.
+          const due = st.anchored ? st.anchorWhen + (st.readFrame - st.anchorFrame) / rate : -Infinity;
+          if (!st.anchored || due < ctx.currentTime) {
+            st.anchorFrame = st.readFrame;
+            st.anchorWhen = ctx.currentTime + START_LEAD_SECONDS;
+            st.anchored = true;
+          }
+          const when = st.anchorWhen + (st.readFrame - st.anchorFrame) / rate;
+
+          const node = ctx.createBufferSource();
+          node.buffer = buffer;
+          node.connect(ctx.destination);
+          const last = st.readFrame + got >= layout.frames;
+          node.onended = () => {
+            st.nodes.delete(node);
+            // Only the final chunk finishing means the track is over; a stop
+            // for a seek clears onended first.
+            if (last && genRef.current === gen) {
+              st.resumeFrame = layout.frames;
+              setPlaying(false);
+              setPosition(layout.frames / rate);
+            }
+          };
+          node.start(when);
+          st.nodes.add(node);
+          st.readFrame += got;
+          st.chunks += 1;
+          if (st.chunks === 1) {
+            setLoading(false);
+            setPlaying(true);
+            setBufferRun((r) => r + 1);
+          }
+        }
+      } catch (err) {
+        if (genRef.current === gen) {
+          haltStream();
+          setError(err instanceof Error ? err.message : 'That track could not be played.');
+          setPlaying(false);
+          setLoading(false);
+        }
+      } finally {
+        if (st.pumpingGen === gen) st.pumpingGen = null;
       }
-    };
-    node.start(0, Math.max(0, Math.min(seconds, buffer.duration)));
-    sourceRef.current = node;
-    startedAtRef.current = ctx.currentTime - seconds;
-    offsetRef.current = seconds;
-    setPlaying(true);
-    setBufferRun((n) => n + 1);
-  }, [stopBufferSource]);
+    },
+    [haltStream]
+  );
+
+  /** (Re)start the scheduler at `frame`; stops whatever was scheduled before. */
+  const startStreamAt = useCallback(
+    (st: Stream, frame: number) => {
+      haltStream();
+      const gen = genRef.current;
+      st.readFrame = Math.max(0, Math.min(Math.floor(frame), st.layout.frames - 1));
+      st.anchorFrame = st.readFrame;
+      st.anchored = false;
+      st.chunks = 0;
+      st.pumpingGen = null;
+      st.resumeFrame = st.readFrame;
+      // Start the context inside the user's gesture where possible.
+      if (st.ctx.state === 'suspended') void st.ctx.resume().catch(() => {});
+      st.timer = setInterval(() => void pump(st, gen), TOP_UP_MS);
+      void pump(st, gen);
+    },
+    [haltStream, pump]
+  );
+
+  /** A context at the file's own rate, so chunks are never resampled one by one. */
+  const contextFor = useCallback((rate: number): AudioContext => {
+    const Ctor =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    let ctx = ctxRef.current;
+    if (ctx && ctx.sampleRate !== rate) {
+      void ctx.close().catch(() => {});
+      ctx = null;
+    }
+    if (!ctx) {
+      try {
+        ctx = new Ctor({ sampleRate: rate });
+      } catch {
+        // A rate the browser will not run at; it will resample instead.
+        ctx = new Ctor();
+      }
+    }
+    ctxRef.current = ctx;
+    return ctx;
+  }, []);
+
+  /**
+   * Probe the file and start streaming it. Resolves to false when it is neither
+   * AIFF nor WAV; throws a friendly error for a compressed or damaged one.
+   */
+  const startDecoded = useCallback(
+    async (file: File, gen: number): Promise<boolean> => {
+      const layout = await probePcmBlob(file);
+      if (genRef.current !== gen) return true;
+      if (!layout) return false;
+      const st: Stream = {
+        file,
+        layout,
+        ctx: contextFor(layout.sampleRate),
+        anchorFrame: 0,
+        anchorWhen: 0,
+        anchored: false,
+        readFrame: 0,
+        chunks: 0,
+        pumpingGen: null,
+        nodes: new Set(),
+        timer: null,
+        resumeFrame: 0,
+      };
+      streamRef.current = st;
+      setDuration(layout.duration);
+      startStreamAt(st, 0);
+      return true;
+    },
+    [contextFor, startStreamAt]
+  );
 
   const play = useCallback(
     async (next: Track) => {
       teardown();
+      const gen = genRef.current;
       setTrack(next);
       setError(null);
       setNeedsAudio(false);
@@ -170,6 +352,7 @@ export function useAudition(
             if (!file) throw lookupError;
           }
         }
+        if (genRef.current !== gen) return;
         if (!file) {
           setNeedsAudio(true);
           setError(
@@ -191,42 +374,15 @@ export function useAudition(
         }
 
         if (format.playback === 'decode') {
-          // The browser said no. Decode it ourselves — sniffing the container
+          // The browser said no. Stream it ourselves — sniffing the container
           // rather than trusting the extension, because a mislabelled file is
           // common and the bytes are authoritative.
-          const bytes = new Uint8Array(await file.arrayBuffer());
-          let decoded: DecodedAudio;
-          if (isAiff(bytes)) decoded = decodeAiff(bytes);
-          else if (isWav(bytes)) decoded = decodeWav(bytes);
-          else {
-            setError(
-              `This ${format.label} file could not be read. Its contents do not match its name.`
-            );
+          const started = await startDecoded(file, gen);
+          if (!started && genRef.current === gen) {
+            setError(`This ${format.label} file could not be read. Its contents do not match its name.`);
             setLoading(false);
             setPlaying(false);
-            return;
           }
-          const ctx =
-            ctxRef.current ??
-            new (window.AudioContext ||
-              (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
-          ctxRef.current = ctx;
-          if (ctx.state === 'suspended') await ctx.resume();
-
-          const buffer = ctx.createBuffer(
-            decoded.channels.length,
-            decoded.frames,
-            decoded.sampleRate
-          );
-          for (let c = 0; c < decoded.channels.length; c++) {
-            // `channelData` is a view into the AudioBuffer; writing through it
-            // sidesteps copyToChannel's stricter ArrayBuffer typing.
-            buffer.getChannelData(c).set(decoded.channels[c]);
-          }
-          bufferRef.current = buffer;
-          setDuration(buffer.duration);
-          setLoading(false);
-          startBufferAt(0);
           return;
         }
 
@@ -241,33 +397,14 @@ export function useAudition(
         audio.onerror = () => {
           // Native playback was advertised and still failed — an unusual
           // variant of a format the browser nominally supports, such as a
-          // 32-bit float WAV. Fall back to decoding rather than giving up.
+          // 32-bit float WAV. Fall back to streaming it rather than giving up.
+          if (genRef.current !== gen) return;
           void (async () => {
             try {
-              const bytes = new Uint8Array(await file.arrayBuffer());
-              if (!isAiff(bytes) && !isWav(bytes)) throw new Error('no decoder');
-              const decoded = isAiff(bytes) ? decodeAiff(bytes) : decodeWav(bytes);
-              const ctx =
-                ctxRef.current ??
-                new (window.AudioContext ||
-                  (window as unknown as { webkitAudioContext: typeof AudioContext })
-                    .webkitAudioContext)();
-              ctxRef.current = ctx;
-              if (ctx.state === 'suspended') await ctx.resume();
-              const buffer = ctx.createBuffer(
-                decoded.channels.length,
-                decoded.frames,
-                decoded.sampleRate
-              );
-              for (let c = 0; c < decoded.channels.length; c++) {
-                buffer.getChannelData(c).set(decoded.channels[c]);
-              }
-              bufferRef.current = buffer;
-              setDuration(buffer.duration);
-              setError(null);
-              setLoading(false);
-              startBufferAt(0);
+              if (!(await startDecoded(file, gen))) throw new Error('no decoder');
+              if (genRef.current === gen) setError(null);
             } catch {
+              if (genRef.current !== gen) return;
               setError(unsupportedMessage(format));
               setPlaying(false);
               setLoading(false);
@@ -275,16 +412,18 @@ export function useAudition(
           })();
         };
         await audio.play();
+        if (genRef.current !== gen) return;
         setPlaying(true);
         setLoading(false);
       } catch (err) {
+        if (genRef.current !== gen) return;
         if (err instanceof AudioFileAccessError) setNeedsAudio(true);
         setError(err instanceof Error ? err.message : 'That track could not be played.');
         setPlaying(false);
         setLoading(false);
       }
     },
-    [root, loose, teardown, startBufferAt]
+    [root, loose, teardown, startDecoded]
   );
 
   // A folder connection supplies the entire library without individual picks.
@@ -303,15 +442,18 @@ export function useAudition(
 
   const toggle = useCallback(async () => {
     if (!track) return;
-    if (bufferRef.current) {
+    const st = streamRef.current;
+    if (st) {
       if (playing) {
         // A buffer source cannot pause; stop it and remember where we were.
-        const ctx = ctxRef.current;
-        if (ctx) offsetRef.current = ctx.currentTime - startedAtRef.current;
-        stopBufferSource();
+        const at = Math.floor(frameNow(st));
+        haltStream();
+        st.resumeFrame = at;
+        setPosition(at / st.layout.sampleRate);
         setPlaying(false);
       } else {
-        startBufferAt(offsetRef.current);
+        const from = st.resumeFrame >= st.layout.frames ? 0 : st.resumeFrame;
+        startStreamAt(st, from);
       }
       return;
     }
@@ -324,14 +466,16 @@ export function useAudition(
       await audio.play();
       setPlaying(true);
     }
-  }, [track, playing, stopBufferSource, startBufferAt]);
+  }, [track, playing, haltStream, startStreamAt]);
 
   const seek = useCallback(
     (seconds: number) => {
-      if (bufferRef.current) {
-        offsetRef.current = seconds;
-        setPosition(seconds);
-        if (playing) startBufferAt(seconds);
+      const st = streamRef.current;
+      if (st) {
+        const frame = Math.max(0, Math.min(Math.floor(seconds * st.layout.sampleRate), st.layout.frames - 1));
+        setPosition(frame / st.layout.sampleRate);
+        if (playing) startStreamAt(st, frame);
+        else st.resumeFrame = frame;
         return;
       }
       if (audioRef.current) {
@@ -339,7 +483,7 @@ export function useAudition(
         setPosition(seconds);
       }
     },
-    [playing, startBufferAt]
+    [playing, startStreamAt]
   );
 
   const skip = useCallback(
