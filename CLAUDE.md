@@ -55,7 +55,13 @@ jsPDF · react-qr-code · Vitest. **No backend.**
 | `src/lib/audio/formats.ts` | Runtime codec probe — native, decode, or unsupported |
 | `src/lib/audio/pcm-stream.ts` | Finds the samples from the header alone and decodes any slice of them — what lets a large AIFF start at once |
 | `src/lib/audio/aiff.ts` · `wav.ts` | Hand-written PCM decoders for what Chrome refuses, built on `pcm-stream.ts` |
-| `src/lib/recovery/` | Damaged-drive recovery — read-only, XML out |
+| `src/lib/recovery/` | Damaged-drive recovery — read-only, XML out. `index.ts` (`attemptRecovery`), `assess.ts`, `engine.ts` + `engine-blobs.ts`, `pdb-salvage.ts`, `from-files.ts`, `rebuild.ts`, `xml.ts` |
+| `src/lib/library-damage.ts` | After a load, says what is wrong with a library that opened empty or short (built on `assessPdb`) |
+| `src/lib/device.ts` | `picksAreCopied()` — a phone copies every picked file first; decides what the opening screen offers first |
+| `src/lib/anlz/` | Reader for `PIONEER/USBANLZ` analysis files: beat grid, cues, loops, phrases. Never throws. |
+| `src/lib/tags/` | Audio tag reader (MP3, AIFF, WAV, FLAC, M4A, Ogg). Reads headers only; reports `bytesRead`. |
+| `src/components/RecoveryDialog.tsx` · `RecoverFromFilesDialog.tsx` · `RebuildFromDriveDialog.tsx` · `RecoveryReportView.tsx` | The three recovery windows and their shared report |
+| `src/test/fixtures/real/` | A **real** rekordbox export (pyrekordbox, MIT). Read by `src/lib/real-export.test.ts`. See Fixtures below. |
 | `src/lib/usb/fs.ts` · `backup.ts` · `auto-backup.ts` · `recovery-note.ts` | On-drive backup vaults, restore, the "back up when opened?" decision, the note at the drive root |
 | `src/components/backup/BackupsDialog.tsx` | The Backups window — also reachable from the error screen when the library will not open |
 | `src/lib/zip.ts` | Stored-only ZIP writer for "Download as .zip" |
@@ -168,6 +174,67 @@ pulled loses its unflushed pages, the others are fine. That is a search problem.
 - Recovery is **read-only**. It never writes to the drive.
 - Output is **rekordbox XML only**. Never synthesise an `export.pdb` — see
   `xml.ts` for why, and do not "improve" this without a CDJ to test against.
+
+### The routes, and what each is for
+
+All read-only; all end in rekordbox XML. Each is described in `memorystate.md` §1u.
+
+1. **Search the drive** — `attemptRecovery(root)`: legacy `export.pdb`, OneLibrary (decrypted
+   first), Engine `m.db`, and this app's own backups (`kind: 'backup'`, via
+   `findLibrariesInVaults`). Scored by playlists, then tracks.
+2. **Page-scan salvage** — `pdb-salvage.ts`, called from `applySalvage`. `export.pdb` only
+   (`exportExt.pdb` reuses page-type numbers). Used **only where it finds more**; it can
+   resurrect deleted rows. HISTORY set lists (types 11 and 12, decimal) are added whenever found.
+3. **Individually picked files** — `from-files.ts` maps picked files to drive paths in a
+   `virtual-fs.ts` root so route 1 runs unchanged. This is the only route that works on a phone.
+4. **Rebuild from the music files** — `rebuild.ts` joins tags (`lib/tags/`) with `USBANLZ`
+   (`lib/anlz/`). Cues and grids, **no playlists**. Needs the whole drive.
+5. **Backups** — not recovery code, but `attemptRecovery` leads with it when a backup is best.
+
+- **Measure a PDB against the last page a table uses, never `next_unused_page`.** The header
+  field counts page numbers rekordbox has *reserved*; a healthy real export has 53 claimed and
+  45 present. A healthy file is exactly `max(last_page) + 1` pages. All-zero pages are normal
+  inside a healthy file; they matter only where a table's chain runs through one. This was wrong
+  until 2026-12-05 and made healthy libraries read "truncated" — `memorystate.md` §1v.
+- **Cue data in XML is unverified against rekordbox.** `Num` above 3 and `Red`/`Green`/`Blue` are
+  unconfirmed (`xml.ts` says exactly what). Say "documented format", never "imports cleanly".
+  `engine-blobs.ts` and the ANLZ `PCOB`/`PCO2` sections have never read a real file with cues.
+- **Say whether cues came back.** Silence reads as "yes". `attemptRecovery` states it either way;
+  keep that.
+- **Rebuild must not claim playlists.** The folder-per-album option is the folder layout, not the DJ's.
+- **A library that opens empty or short is an error or a warning, never "Loaded 0 tracks".**
+  `describeLibraryDamage` is the gate; the parser stays forgiving, so this is where damage is said.
+
+### Fixtures
+
+- **`src/test/fixtures/real/` is a file rekordbox wrote. Do not edit it; copy the bytes and
+  damage the copy.** `real-export.test.ts` shows how. Keep `LICENSE-pyrekordbox` beside it and
+  `docs/THIRD-PARTY.md` current. It is six tracks — small, not damaged, not a large library.
+- A fixture built by our own code agrees with our beliefs. When behaviour depends on a
+  header field or layout, check it against `real/` before trusting a synthetic builder.
+
+## Phones
+
+An iPhone copies every picked file **before the page is told** (WebKit's picker "always produces
+copies", webkit.org/b/228683). A whole drive is therefore minutes of nothing. Do not offer a phone
+the whole drive first, ask it to "connect the USB folder", or promise to read "only the current
+track" — a web page cannot. `picksAreCopied()` is an inference (no folder picker + coarse pointer);
+it changes order and wording only, never what is reachable. Not verified on a physical iPhone.
+While a picker is open the screen must say what it is waiting for and offer a way out (`picking`
+in `useRekordbox`, `cancel` events in `LandingScreen`).
+
+## Before you push
+
+- **`npm run build` must print Vite's "built" line.** It runs `tsc -b` over all of `src`,
+  *tests included*; a type error in a test file passes `npm test` and fails the build, and
+  production silently stays on the previous build.
+- **Every agent on its own port** for browser checks (third argument to
+  `scripts/serve-production.cjs`). Two agents sharing one tested each other's build.
+- **After every push, verify the live asset hash** — fetch the live page, read the hashed entry
+  script name, compare with your local `dist/`. `READY` is not proof the alias moved.
+- Push work-in-progress to a `wip/` branch early; a worktree is not a backup.
+- **Port to `for-later`.** It has none of the 2026-12-04/05 recovery work, and its `assessPdb`
+  still uses `next_unused_page`. The list is in `roadmap.md` P2; do not let it drift further.
 
 ## Audition player (`src/lib/audio/`, `useAudition`, `PlayerBar`)
 
