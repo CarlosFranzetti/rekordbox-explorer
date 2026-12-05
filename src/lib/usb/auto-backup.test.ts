@@ -201,10 +201,66 @@ describe('runAutoBackup', () => {
     expect(outcome).toMatchObject({ kind: 'skipped', reason: 'no-permission' });
   });
 
-  it('skips a drive with no export.pdb', async () => {
+  it('skips a drive with no library files at all', async () => {
+    // Was "no export.pdb" with a lone exportLibrary.db; that drive is a normal
+    // modern export now and is backed up (see the OneLibrary tests below).
     const fs = new MemoryFileSystem();
-    fs.seed('PIONEER/rekordbox/exportLibrary.db', new Uint8Array([1]));
+    fs.seed('PIONEER/rekordbox/readme.txt', new Uint8Array([1]));
     const outcome = await runAutoBackup(input(fs));
     expect(outcome).toMatchObject({ kind: 'skipped', reason: 'no-database' });
+  });
+
+  describe('OneLibrary', () => {
+    const DB = 'PIONEER/rekordbox/exportLibrary.db';
+    const WAL = 'PIONEER/rekordbox/exportLibrary.db-wal';
+
+    it('backs up a drive that has only OneLibrary, and does not call it doubtful', async () => {
+      const fs = new MemoryFileSystem();
+      fs.seed(DB, validDb(1));
+      const outcome = await runAutoBackup(input(fs));
+      expect(outcome).toMatchObject({ kind: 'created', notRotatedBecause: null });
+      const { sets } = await listBackups(fs.root);
+      expect(sets[0].files.map((f) => f.name)).toEqual(['exportLibrary.db']);
+    });
+
+    it('takes a snapshot when ONLY OneLibrary changed, and none when nothing changed', async () => {
+      const fs = drive();
+      fs.seed(DB, validDb(1));
+      expect((await runAutoBackup(input(fs))).kind).toBe('created');
+      expect((await runAutoBackup(input(fs))).kind).toBe('unchanged');
+      expect((await listBackups(fs.root)).sets).toHaveLength(1);
+
+      fs.seed(DB, validDb(2)); // export.pdb is untouched
+      expect((await runAutoBackup(input(fs))).kind).toBe('created');
+      expect((await listBackups(fs.root)).sets).toHaveLength(2);
+      expect((await runAutoBackup(input(fs))).kind).toBe('unchanged');
+    });
+
+    it('notices a -wal appearing, and a -wal changing', async () => {
+      const fs = drive();
+      fs.seed(DB, validDb(1));
+      await runAutoBackup(input(fs));
+      fs.seed(WAL, validDb(5));
+      expect((await runAutoBackup(input(fs))).kind).toBe('created');
+      fs.seed(WAL, validDb(6));
+      expect((await runAutoBackup(input(fs))).kind).toBe('created');
+      expect((await runAutoBackup(input(fs))).kind).toBe('unchanged');
+    });
+
+    it('an old .pdb-only snapshot does not hide a drive that has since gained OneLibrary', async () => {
+      const fs = drive();
+      await createBackup(fs.root, { reason: 'manual' }); // holds export.pdb only
+      fs.seed(DB, validDb(1));
+      expect((await runAutoBackup(input(fs))).kind).toBe('created');
+    });
+
+    it('still rotates nothing when export.pdb is damaged, even beside a healthy OneLibrary', async () => {
+      const fs = new MemoryFileSystem();
+      fs.seed(DB, validDb(1));
+      fs.seed(DB_PATH, new Uint8Array(4096 * 2)); // all-zero pages: never finished
+      const outcome = await runAutoBackup(input(fs));
+      expect(outcome).toMatchObject({ kind: 'created' });
+      expect((outcome as { notRotatedBecause: string | null }).notRotatedBecause).toMatch(/export\.pdb/);
+    });
   });
 });

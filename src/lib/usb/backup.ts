@@ -658,7 +658,7 @@ export async function restoreBackup(
   for (const record of [...set.files].sort((a, b) => restoreOrder(a.name) - restoreOrder(b.name))) {
     if (!isDatabaseFileName(record.name)) {
       throw new UsbAccessError(
-        `Backup ${set.id} lists "${record.name}", which is not a rekordbox library file. Restore aborted; nothing was changed.`
+        `Backup ${set.id} lists "${record.name}", which is not a rekordbox database file. Restore aborted; nothing was changed.`
       );
     }
     let bytes: ArrayBuffer | null;

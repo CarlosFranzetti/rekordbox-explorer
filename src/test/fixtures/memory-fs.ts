@@ -28,6 +28,11 @@ export interface FaultConfig {
   corruptWritesMatchingPath?: RegExp;
   /** Like `failWritesMatching`, but matched against the whole slash path. */
   failWritesMatchingPath?: RegExp;
+  /**
+   * Fail the FIRST write whose whole slash path matches, then clear itself. For
+   * "the restore write fails but the rollback write goes through".
+   */
+  failNextWriteMatchingPath?: RegExp;
   /** Total bytes the "drive" can hold; a write that would exceed it fails on close. */
   quotaBytes?: number;
   /** Every operation throws NotFoundError, as when the stick is pulled. */
@@ -239,6 +244,10 @@ export class MemoryFileSystem {
           fs.faults.failWritesMatchingPath?.test(`${dirPath}${file.name}`)
         ) {
           throw new DOMException(`write blocked: ${file.name}`, 'NotAllowedError');
+        }
+        if (fs.faults.failNextWriteMatchingPath?.test(`${dirPath}${file.name}`)) {
+          fs.faults.failNextWriteMatchingPath = undefined;
+          throw new DOMException(`write blocked once: ${file.name}`, 'NotAllowedError');
         }
         const chunks: Uint8Array[] = [];
         return {
