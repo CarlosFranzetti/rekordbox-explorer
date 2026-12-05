@@ -17,6 +17,7 @@
 import { createVirtualRoot } from '@/lib/virtual-fs';
 import { identifyFile } from '@/lib/file-sniff';
 import { ENGINE_DB_RELPATH } from './engine';
+import { readLeftover } from './leftovers';
 
 const REKORDBOX_DIR = 'PIONEER/rekordbox';
 const ENGINE_DIR = ENGINE_DB_RELPATH.slice(0, -1).join('/');
@@ -73,6 +74,17 @@ function isSqlite(bytes: Uint8Array): boolean {
 
 const PAGE = 4096;
 
+/** What the dialog's list says for a file that is part of a library, not a whole file. */
+const PIECE_NOTE = 'piece of a library';
+
+/** A real file header: zero gap, then a table count between 9 and 64 and table 0 of type 0. */
+function hasFileHeader(bytes: Uint8Array): boolean {
+  if (bytes.length < 0x20) return false;
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+  const tables = v.getUint32(8, true);
+  return v.getUint32(0, true) === 0 && tables >= 9 && tables <= 64 && v.getUint32(0x1c, true) === 0;
+}
+
 export async function rootFromLibraryFiles(files: File[]): Promise<LibraryFilesRoot> {
   interface Candidate {
     file: File;
@@ -114,6 +126,19 @@ export async function rootFromLibraryFiles(files: File[]): Promise<LibraryFilesR
       // Unreadable: falls through to "ignored" below, with the others still used.
     }
     const kind = identifyFile(bytes, file.name).kind;
+
+    // A piece a disk check or carving tool left (.CHK, .REC, no extension, f1234567.pdb) has no
+    // header, so its first bytes can pass for anything. Read it as a piece when it holds
+    // library pages and is not a whole file with its own header.
+    if ((kind === 'pdb' || kind === 'unknown') && !isSqlite(bytes) && !(kind === 'pdb' && hasFileHeader(bytes))) {
+      const piece = await readLeftover(file, file.name, '');
+      if (piece) {
+        let path = `FOUND.000/${file.name}`;
+        for (let n = 2; placed.has(path); n++) path = `FOUND.000/${n}-${file.name}`;
+        claim({ file, path, note: PIECE_NOTE });
+        continue;
+      }
+    }
 
     if (isSqlite(bytes)) {
       // The only unencrypted SQLite library recovery reads is Engine's m.db.
