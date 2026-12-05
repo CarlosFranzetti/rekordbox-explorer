@@ -16,6 +16,16 @@ export function SearchBar({ value, onChange, placeholder = 'Search tracks...' }:
         type="text"
         value={value}
         onChange={(e) => onChange(e.target.value)}
+        // Escape empties the box first, then leaves it — so one key gets the
+        // whole list back, and a second returns the keys to the player.
+        onKeyDown={(e) => {
+          if (e.key !== 'Escape') return;
+          e.preventDefault();
+          if (value) onChange('');
+          else e.currentTarget.blur();
+        }}
+        data-library-search
+        aria-label="Search the library"
         placeholder={placeholder}
         className="h-9 pl-9 pr-9 bg-input border-border"
       />

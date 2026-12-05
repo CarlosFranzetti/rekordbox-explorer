@@ -23,6 +23,11 @@ interface TrackTableProps {
   sortDirection: SortDirection;
   onSort: (column: SortColumn) => void;
   hiddenColumns: string[];
+  /**
+   * Bring this track into view and focus its row. `n` changes on every
+   * request, so asking for the same track twice works.
+   */
+  reveal?: { id: number; n: number } | null;
 }
 
 interface ColumnConfig {
@@ -110,7 +115,7 @@ function ResizeHandle({ onResizeStart }: ResizeHandleProps) {
  * table can hold twenty thousand rows. Nothing about a tick changes a row, so
  * with stable props the table is skipped entirely.
  */
-export const TrackTable = memo(function TrackTable({ tracks, sortColumn, sortDirection, onSort, hiddenColumns, onPlay, nowPlayingId }: TrackTableProps) {
+export const TrackTable = memo(function TrackTable({ tracks, sortColumn, sortDirection, onSort, hiddenColumns, onPlay, nowPlayingId, reveal }: TrackTableProps) {
   const isMobile = useIsMobile();
 
   // Only the rows on screen are drawn. A 20,000-track library used to put
@@ -246,6 +251,17 @@ export const TrackTable = memo(function TrackTable({ tracks, sortColumn, sortDir
     },
     [scrollRowIntoView]
   );
+
+  // "Go to the track that is playing." The row may be thousands away and not
+  // drawn; moveFocus scrolls there first and focuses it once it exists.
+  const revealN = reveal?.n;
+  useEffect(() => {
+    if (!reveal) return;
+    const index = tracks.findIndex((t) => t.id === reveal.id);
+    if (index >= 0) moveFocus(index);
+    // Only a new request should move the list, not a re-sort while one is pending.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revealN]);
 
   const handleRowFocus = useCallback((e: React.FocusEvent<HTMLTableSectionElement>) => {
     const row = (e.target as HTMLElement).closest<HTMLElement>('tr[data-index]');

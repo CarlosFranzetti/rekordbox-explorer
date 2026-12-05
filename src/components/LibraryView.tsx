@@ -7,6 +7,8 @@ import { useAudition } from '@/hooks/useAudition';
 import { FileBrowser } from './FileBrowser';
 import { tracksFromFolder } from '@/lib/audio/folder-tracks';
 import { picksAreCopied } from '@/lib/device';
+import { usePlayerShortcuts } from '@/hooks/usePlayerShortcuts';
+import { ShortcutsHelp } from './ShortcutsHelp';
 import { SearchBar } from './SearchBar';
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable';
 import { Button } from '@/components/ui/button';
@@ -152,6 +154,40 @@ export function LibraryView({
   const play = audition.play;
   const playTrack = useCallback((track: Track) => void play(track), [play]);
   const audioInputRef = useRef<HTMLInputElement>(null);
+
+  // Shortcut keys. See lib/shortcuts.ts for which keys and why those.
+  const [showShortcuts, setShowShortcuts] = useState(false);
+  const [reveal, setReveal] = useState<{ id: number; n: number } | null>(null);
+  const playingId = audition.track?.id ?? null;
+  usePlayerShortcuts({
+    toggle: () => void audition.toggle(),
+    next: audition.next,
+    previous: audition.previous,
+    seekForward: () => audition.seek(Math.min(audition.duration || Infinity, audition.position + 5)),
+    seekBack: () => audition.seek(Math.max(0, audition.position - 5)),
+    seekForwardFar: () => audition.seek(Math.min(audition.duration || Infinity, audition.position + 30)),
+    seekBackFar: () => audition.seek(Math.max(0, audition.position - 30)),
+    restart: () => audition.seek(0),
+    volumeUp: () => audition.setVolume((audition.muted ? 0 : audition.volume) + 0.1),
+    volumeDown: () => audition.setVolume((audition.muted ? 0 : audition.volume) - 0.1),
+    mute: audition.toggleMute,
+    stop: audition.stop,
+    search: () => {
+      // The box only exists in the library view; go there first.
+      setViewMode('library');
+      requestAnimationFrame(() => {
+        const box = document.querySelector<HTMLInputElement>('[data-library-search]');
+        box?.focus();
+        box?.select();
+      });
+    },
+    reveal: () => {
+      if (playingId == null) return;
+      setViewMode('library');
+      setReveal((r) => ({ id: playingId, n: (r?.n ?? 0) + 1 }));
+    },
+    help: () => setShowShortcuts(true),
+  });
   const [musicPromptDismissed, setMusicPromptDismissed] = useState(false);
   const needsMusicFolder = canConnectFolder && !rootHandle && !musicFolder &&
     !musicPromptDismissed && database.tracks.some((track) => !findLoose(looseAudio, track.filePath));
@@ -247,6 +283,7 @@ export function LibraryView({
                   onPlay={playTrack}
                   nowPlayingId={audition.track?.id ?? null}
                   tracks={tableTracks}
+                  reveal={reveal}
                   sortColumn={sortColumn}
                   sortDirection={sortDirection}
                   onSort={onSort}
@@ -304,6 +341,8 @@ export function LibraryView({
           }}
         />
       )}
+
+      {showShortcuts && <ShortcutsHelp onClose={() => setShowShortcuts(false)} />}
 
       <PlayerBar
         {...audition}
