@@ -85,7 +85,8 @@ export function RecoveryReportView({
       {report.xml && children}
 
       {report.xml && (
-        <Button className="w-full gap-2" onClick={onDownload}>
+        // Wraps rather than overflowing: the label is wider than a phone screen.
+        <Button className="h-auto min-h-10 w-full gap-2 whitespace-normal py-2" onClick={onDownload}>
           <Download className="h-4 w-4" />
           Download recovered playlists (rekordbox XML)
         </Button>
