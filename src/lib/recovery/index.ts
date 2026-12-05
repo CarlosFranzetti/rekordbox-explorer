@@ -29,6 +29,7 @@ import {
 } from './engine';
 import { toRekordboxXml, countEntries } from './xml';
 import { salvagePdb } from './pdb-salvage';
+import { findLeftovers, mergeLeftovers, leftoverSentence, describeWhere } from './leftovers';
 import { attachAnalysis, type AttachReport } from './attach-analysis';
 import { openAnalysisArchive } from '@/lib/usb/backup';
 import { findUsbAnlz } from './anlz-files';
@@ -39,7 +40,7 @@ import { decrypt, DEFAULT_KEY } from '@/lib/onelibrary/sqlcipher';
 import { readOneLibraryImage } from '@/lib/onelibrary/reader';
 import type { RekordboxDatabase } from '@/types/rekordbox';
 
-export type SourceKind = 'legacy' | 'onelibrary' | 'engine' | 'backup';
+export type SourceKind = 'legacy' | 'onelibrary' | 'engine' | 'backup' | 'leftover';
 
 export interface RecoverySource {
   kind: SourceKind;
@@ -391,7 +392,59 @@ export async function attemptRecovery(root: FileSystemDirectoryHandle, options: 
   usable.sort(
     (a, b) => (b.playlistCount ?? 0) - (a.playlistCount ?? 0) || (b.trackCount ?? 0) - (a.trackCount ?? 0)
   );
-  const best = usable[0];
+  let best = usable[0];
+
+  // 5. Pieces a disk check or a carving tool left in FOUND.000, LOST.DIR and the like. Used the
+  // way the page scan is: only for rows the chosen library lacks, labelled as coming from there.
+  // Only a library in export.pdb's own numbering can take them (track ids mean something else in
+  // OneLibrary and Engine). Nothing here may make recovery fail.
+  let leftoverText = '';
+  try {
+    const search = await findLeftovers(root, { signal: options.signal });
+    if (search.pieces.length > 0) {
+      const pdbNumbering = !best || best.kind === 'legacy' || best.kind === 'backup';
+      const merged = mergeLeftovers(pdbNumbering ? best?.library : undefined, search.pieces);
+      if (!pdbNumbering) {
+        best!.sidecarNotes.push(
+          'Pieces of a rekordbox library were also found in files a disk check left on the drive, but they were not mixed into this library, which came from another program.'
+        );
+      } else if (merged.addedTracks > 0 || merged.addedPlaylists > 0) {
+        const where = describeWhere(search.pieces).where;
+        leftoverText = leftoverSentence(merged, search.pieces);
+        const notes = [...merged.notes, ...search.notes];
+        if (best) {
+          best.library = merged.db;
+          best.trackCount = merged.db.tracks.length;
+          best.playlistCount = countPlaylists(merged.db);
+          best.sidecarNotes.push(...notes);
+        } else {
+          const source: RecoverySource = {
+            kind: 'leftover',
+            label: `pieces left in ${where}`,
+            path: search.pieces.map((p) => p.path).slice(0, 3).join(', '),
+            bytes: search.pieces.reduce((n, p) => n + p.bytes, 0),
+            assessment: {
+              health: 'damaged',
+              completeness: 0,
+              pagesPresent: search.pieces.reduce((n, p) => n + p.strong, 0),
+              pagesExpected: 0,
+              pagesBlank: 0,
+              summary: 'Only pieces of a library were found, not a whole one.',
+              detail: [],
+            },
+            sidecarNotes: notes,
+            library: merged.db,
+            trackCount: merged.db.tracks.length,
+            playlistCount: countPlaylists(merged.db),
+          };
+          sources.push(source);
+          best = source;
+        }
+      }
+    }
+  } catch {
+    // Leftovers are a bonus. Recovery stands without them.
+  }
 
   // export.pdb and OneLibrary carry no cues; they sit in USBANLZ beside them.
   // Only the winning library is read against it (thousands of small files), and
@@ -468,6 +521,7 @@ export async function attemptRecovery(root: FileSystemDirectoryHandle, options: 
     summary =
       `Recovered ${best.playlistCount} playlist${best.playlistCount === 1 ? '' : 's'} ` +
       `and ${best.trackCount} tracks from the ${best.label}.`;
+    if (leftoverText) summary += ` ${leftoverText}`;
     advice.push(
       'Download the rekordbox XML below, then in rekordbox open Preferences → Advanced → Database → ' +
         'rekordbox xml, set it as the imported library, and drag the playlists across from the ' +
