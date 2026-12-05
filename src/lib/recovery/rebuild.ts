@@ -1,6 +1,25 @@
-import { mergeAnlz, parseAnlz, type AnlzFile } from '@/lib/anlz';
+import type { AnlzFile } from '@/lib/anlz';
 import { isAudioFileName } from '@/lib/audio/folder-tracks';
-import type { Playlist, Track, TrackCue, TrackTempo } from '@/types/rekordbox';
+import type { Playlist, Track } from '@/types/rekordbox';
+import {
+  CONCURRENCY,
+  MAX_DEPTH,
+  checkAbort,
+  cuesToTrackCues,
+  entriesOf,
+  findChild,
+  findUsbAnlz,
+  gridToTempos,
+  isHidden,
+  normalisePath,
+  pool,
+  readAnlzEntry,
+  walkAnlzTree,
+  type AnlzEntry,
+} from './anlz-files';
+
+// Still exported from here: callers and tests import them from this module.
+export { normalisePath, gridToTempos, cuesToTrackCues };
 
 /**
  * Rebuild a collection from what is on the stick when export.pdb is gone.
@@ -75,30 +94,12 @@ export interface ScanResult {
   report: RebuildReport;
 }
 
-const MAX_DEPTH = 16;
 const MAX_FILES = 200_000;
-const MAX_ANLZ_DIRS = 200_000;
-/** Real .DAT is a few KB and .EXT about 170 KB. Anything far past that is not one. */
-const MAX_ANLZ_BYTES = 4 * 1024 * 1024;
-const CONCURRENCY = 4;
-
-interface DirLike {
-  name: string;
-  entries(): AsyncIterable<[string, FileSystemHandle]>;
-  getDirectoryHandle(name: string): Promise<FileSystemDirectoryHandle>;
-}
 
 interface AudioEntry {
   /** From the drive root, with a leading slash. */
   path: string;
   handle: FileSystemFileHandle;
-}
-
-interface AnlzEntry {
-  /** Folder path from the drive root, for messages. */
-  dir: string;
-  dat?: FileSystemFileHandle;
-  ext?: FileSystemFileHandle;
 }
 
 interface AnalysisHit {
@@ -107,58 +108,8 @@ interface AnalysisHit {
   datBytes: number;
 }
 
-/** The key two paths are compared by: NFC, case-folded, forward slashes, leading slash. */
-export function normalisePath(p: string): string {
-  const slashed = p.normalize('NFC').toLowerCase().replace(/\\/g, '/').replace(/\/{2,}/g, '/');
-  return slashed.startsWith('/') ? slashed : `/${slashed}`;
-}
-
-function abortError(): DOMException {
-  return new DOMException('Stopped.', 'AbortError');
-}
-
-function checkAbort(signal?: AbortSignal): void {
-  if (signal?.aborted) throw abortError();
-}
-
-function isHidden(name: string): boolean {
-  return name.startsWith('.');
-}
-
-async function* entriesOf(dir: FileSystemDirectoryHandle): AsyncGenerator<[string, FileSystemHandle]> {
-  for await (const entry of (dir as unknown as DirLike).entries()) yield entry;
-}
-
-async function findChild(dir: FileSystemDirectoryHandle, wanted: string): Promise<FileSystemDirectoryHandle | null> {
-  for await (const [name, handle] of entriesOf(dir)) {
-    if (handle.kind === 'directory' && name.toLowerCase() === wanted.toLowerCase()) {
-      return handle as FileSystemDirectoryHandle;
-    }
-  }
-  return null;
-}
-
-/** Run `work` over `items`, a few at a time. Never rejects; stops starting new items on abort. */
-async function pool<T>(items: T[], limit: number, signal: AbortSignal | undefined, work: (item: T, i: number) => Promise<void>) {
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length && !signal?.aborted) {
-      const i = next++;
-      try {
-        await work(items[i], i);
-      } catch {
-        // work() records its own failures; this keeps one bad file from ending the others.
-      }
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-}
-
-const ANLZ_NAME = /^ANLZ\d{4}\.(DAT|EXT|2EX)$/i;
-
 async function listDrive(root: FileSystemDirectoryHandle, opts: ScanOptions, report: RebuildReport) {
   const audio: AudioEntry[] = [];
-  const anlz = new Map<string, AnlzEntry>();
   let seen = 0;
   let hitLimit = false;
 
@@ -190,81 +141,26 @@ async function listDrive(root: FileSystemDirectoryHandle, opts: ScanOptions, rep
     }
   };
 
-  const walkAnlz = async (dir: FileSystemDirectoryHandle, path: string, depth: number) => {
-    checkAbort(opts.signal);
-    if (depth > MAX_DEPTH) {
-      hitLimit = true;
-      return;
-    }
-    for await (const [name, handle] of entriesOf(dir)) {
-      if (isHidden(name)) continue;
-      checkAbort(opts.signal);
-      if (handle.kind === 'directory') {
-        await walkAnlz(handle as FileSystemDirectoryHandle, `${path}/${name}`, depth + 1);
-        continue;
-      }
-      const m = ANLZ_NAME.exec(name);
-      if (!m) continue;
-      if (!anlz.has(path) && anlz.size >= MAX_ANLZ_DIRS) {
-        hitLimit = true;
-        continue;
-      }
-      const entry = anlz.get(path) ?? { dir: path };
-      const kind = m[1].toUpperCase();
-      // .2EX is skipped on purpose: its cues are all in .DAT and .EXT.
-      if (kind === 'DAT') entry.dat = handle as FileSystemFileHandle;
-      else if (kind === 'EXT') entry.ext = handle as FileSystemFileHandle;
-      anlz.set(path, entry);
-    }
-  };
-
   const contents = await findChild(root, 'Contents');
   if (contents) await walkContents(contents, '/' + contents.name, 1);
   else report.warnings.push('There is no Contents folder on this drive, so there are no audio files to read.');
 
-  const pioneer = await findChild(root, 'PIONEER');
-  const usbanlz = pioneer ? await findChild(pioneer, 'USBANLZ') : null;
-  if (usbanlz) await walkAnlz(usbanlz, `/${pioneer!.name}/${usbanlz.name}`, 1);
-  else report.warnings.push('There is no PIONEER/USBANLZ folder, so there are no cue points or beat grids to bring back.');
+  const found = await findUsbAnlz(root);
+  let anlz: AnlzEntry[] = [];
+  if (found) {
+    const walked = await walkAnlzTree(found.dir, found.path, opts.signal);
+    anlz = walked.entries;
+    if (walked.hitLimit) hitLimit = true;
+  } else report.warnings.push('There is no PIONEER/USBANLZ folder, so there are no cue points or beat grids to bring back.');
 
   if (hitLimit) report.warnings.push('The drive is larger than this tool will walk; some folders or files were left out.');
   opts.onProgress?.({ phase: 'listing', done: seen, total: seen, current: '' });
 
   audio.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  return { audio, anlz: [...anlz.values()].filter((e) => e.dat || e.ext) };
-}
-
-async function readBytes(h: FileSystemFileHandle): Promise<Uint8Array | null> {
-  const file = await h.getFile();
-  if (file.size > MAX_ANLZ_BYTES) return null;
-  return new Uint8Array(await file.arrayBuffer());
+  return { audio, anlz };
 }
 
 const errorMessage = (e: unknown) => (e instanceof Error && e.message ? e.message : String(e));
-
-/** Fold the per-beat grid down to the points where the tempo is (re)stated. */
-export function gridToTempos(grid: AnlzFile['beatGrid']): TrackTempo[] {
-  const out: TrackTempo[] = [];
-  let lastBpm = NaN;
-  for (const b of grid) {
-    if (out.length === 0 || Math.abs(b.tempo - lastBpm) > 0.005) {
-      out.push({ timeMs: b.timeMs, bpm: b.tempo, beatInBar: b.beatNumber });
-      lastBpm = b.tempo;
-    }
-  }
-  return out;
-}
-
-export function cuesToTrackCues(cues: AnlzFile['cues']): TrackCue[] {
-  return cues.map((c) => {
-    const out: TrackCue = { kind: c.kind, timeMs: c.timeMs };
-    if (c.hotCueNumber !== undefined) out.hotCueNumber = c.hotCueNumber;
-    if (c.loopEndMs !== undefined) out.loopEndMs = c.loopEndMs;
-    if (c.rgb) out.rgb = c.rgb;
-    if (c.comment) out.comment = c.comment;
-    return out;
-  });
-}
 
 function fileStem(name: string): string {
   const dot = name.lastIndexOf('.');
@@ -311,25 +207,11 @@ export async function scanDrive(root: FileSystemDirectoryHandle, opts: ScanOptio
   await pool(anlz, CONCURRENCY, opts.signal, async (entry) => {
     opts.onProgress?.({ phase: 'analysis', done: analysisDone, total: anlz.length, current: entry.dir });
     try {
-      let dat: AnlzFile | undefined;
-      let ext: AnlzFile | undefined;
-      let datBytes = 0;
-      if (entry.dat) {
-        const bytes = await readBytes(entry.dat);
-        if (bytes) {
-          report.bytesRead += bytes.length;
-          datBytes = bytes.length;
-          dat = parseAnlz(bytes);
-        } else report.warnings.push(`${entry.dir}: the .DAT file is too large to be an analysis file; skipped.`);
-      }
-      if (entry.ext) {
-        const bytes = await readBytes(entry.ext);
-        if (bytes) {
-          report.bytesRead += bytes.length;
-          ext = parseAnlz(bytes);
-        } else report.warnings.push(`${entry.dir}: the .EXT file is too large to be an analysis file; skipped.`);
-      }
-      const merged = mergeAnlz(dat, ext);
+      const read = await readAnlzEntry(entry);
+      report.bytesRead += read.bytesRead;
+      report.warnings.push(...read.warnings);
+      const datBytes = read.datBytes;
+      const merged = read.merged;
       if (!merged.path) {
         pathless.push(entry.dir);
         return;
