@@ -1,7 +1,7 @@
 {
   "name": "rekordbox-explorer",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.9.0-beta",
   "description": "Browser-based viewer for rekordbox USB exports. Parses export.pdb locally — no server, no uploads.",
   "license": "MIT",
   "author": "Carlos Franzetti",

@@ -145,7 +145,7 @@ export const TrackTable = memo(function TrackTable({ tracks, sortColumn, sortDir
   // One row is in the tab order (roving tabindex): the one last focused, else
   // the one playing, else the first. Tab enters the table once and leaves it
   // once, whatever the length. Arrow keys, Page Up/Down, Home and End move
-  // focus; Enter and Space play. Rows far from the screen are not drawn, so a
+  // focus; Enter plays (Space belongs to the player). Rows far from the screen are not drawn, so a
   // move first scrolls the target into the window, and the focus lands in an
   // effect once the row exists (`pendingFocus`).
   const [focusIdx, setFocusIdx] = useState<number | null>(null);

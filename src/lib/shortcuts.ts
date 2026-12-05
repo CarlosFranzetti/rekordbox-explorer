@@ -11,7 +11,7 @@
  *
  * - **Space is play/pause**, everywhere, as in every player named above. So a
  *   row in the list does not use Space; Enter plays it.
- * - **Up and Down belong to the list.** Winamp and Plex use them for volume,
+ * - **Up and Down belong to the list.** Winamp and QuickTime use them for volume,
  *   but here they move the selection, as in Apple Music and iTunes — which is
  *   why volume is Ctrl/⌘ + Up/Down, their binding.
  * - **Nothing the browser owns.** Ctrl/⌘+W, T, N and the function keys are
