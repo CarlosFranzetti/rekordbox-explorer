@@ -425,9 +425,9 @@ export function RescueDialog({
     body = (
       <div className="space-y-3">
         <p className="text-sm text-foreground/80">
-          For a drive that was unplugged too early, or a library that will not open. This looks at every copy of your
-          library on the drive, the backups this app made, and your music files, and puts together the best it can.
-          Reading changes nothing on the drive.
+          {phone
+            ? 'For a drive that was unplugged too early, or a library that will not open. This reads the library files you pick and puts together the best it can. Reading changes nothing on the drive.'
+            : 'For a drive that was unplugged too early, or a library that will not open. This looks at every copy of your library on the drive, the backups this app made, and your music files, and puts together the best it can. Reading changes nothing on the drive.'}
         </p>
         {phone ? (
           <>
@@ -554,10 +554,11 @@ export function RescueDialog({
         {writerNote && <p className="text-xs text-foreground/80">{writerNote}</p>}
         {zipNote && <p role="status" className="text-xs text-foreground/80">{zipNote}</p>}
         {zipError && <p role="alert" className="text-xs text-destructive">{zipError}</p>}
-        {result.library && (
+        {result.library && !saved && !zipNote && (
           <p className="text-xs text-muted-foreground">
-            Either way you get the rescued library for rekordbox on a computer and a WHAT-TO-DO.txt that walks through
-            putting it back on a stick.
+            {writable
+              ? 'Either way you get the rescued library for rekordbox on a computer and a WHAT-TO-DO.txt that walks through putting it back on a stick.'
+              : 'The zip holds the rescued library for rekordbox on a computer and a WHAT-TO-DO.txt that walks through putting it back on a stick.'}
           </p>
         )}
         <Details lines={result.details} />
