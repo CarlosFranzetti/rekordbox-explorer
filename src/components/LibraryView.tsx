@@ -314,6 +314,10 @@ export function LibraryView({
         onNext={audition.next}
         onPrevious={audition.previous}
         onClose={audition.stop}
+        volume={audition.volume}
+        muted={audition.muted}
+        onVolume={audition.setVolume}
+        onMute={audition.toggleMute}
       />
     </div>
   );

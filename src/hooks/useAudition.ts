@@ -90,6 +90,17 @@ function frameNow(st: Stream): number {
   return Math.min(st.layout.frames, st.anchorFrame + elapsed * st.layout.sampleRate);
 }
 
+const VOLUME_KEY = 'rekordbox-volume';
+
+function readStoredVolume(): number {
+  try {
+    const stored = Number(localStorage.getItem(VOLUME_KEY));
+    return Number.isFinite(stored) && stored > 0 && stored <= 1 ? stored : 1;
+  } catch {
+    return 1;
+  }
+}
+
 export interface AuditionState {
   track: Track | null;
   playing: boolean;
@@ -283,7 +294,7 @@ export function useAudition(
 
           const node = ctx.createBufferSource();
           node.buffer = buffer;
-          node.connect(ctx.destination);
+          node.connect(outputFor(ctx));
           const last = st.readFrame + got >= layout.frames;
           node.onended = () => {
             st.nodes.delete(node);
@@ -354,6 +365,52 @@ export function useAudition(
   );
 
   /** A context at the file's own rate, so chunks are never resampled one by one. */
+  // Volume. There was none: playback ran at whatever the system was set to,
+  // and a quiet preview in a loud booth meant reaching for the computer's own
+  // controls. One level for both engines — the <audio> element's own volume,
+  // and a gain node in front of the output for decoded audio. Remembered
+  // between visits, since nobody wants to turn it down again every time.
+  const [volume, setVolumeState] = useState<number>(() => readStoredVolume());
+  const [muted, setMuted] = useState(false);
+  const gainsRef = useRef(new WeakMap<AudioContext, GainNode>());
+  const levelRef = useRef(1);
+  levelRef.current = muted ? 0 : volume;
+
+  /** Where decoded audio is sent: a gain node, made once per context. */
+  const outputFor = useCallback((ctx: AudioContext): AudioNode => {
+    // No gain node to be had: play at full level rather than not at all.
+    if (typeof ctx.createGain !== 'function') return ctx.destination;
+    let gain = gainsRef.current.get(ctx);
+    if (!gain) {
+      gain = ctx.createGain();
+      gain.gain.value = levelRef.current;
+      gain.connect(ctx.destination);
+      gainsRef.current.set(ctx, gain);
+    }
+    return gain;
+  }, []);
+
+  useEffect(() => {
+    const level = muted ? 0 : volume;
+    if (audioRef.current) audioRef.current.volume = level;
+    const ctx = ctxRef.current;
+    const gain = ctx ? gainsRef.current.get(ctx) : undefined;
+    // A short ramp rather than a jump, which is audible as a click.
+    if (ctx && gain) gain.gain.setTargetAtTime(level, ctx.currentTime, 0.015);
+  }, [volume, muted]);
+
+  const setVolume = useCallback((next: number) => {
+    const clamped = Math.min(1, Math.max(0, Number.isFinite(next) ? next : 1));
+    setVolumeState(clamped);
+    if (clamped > 0) setMuted(false);
+    try {
+      localStorage.setItem(VOLUME_KEY, String(clamped));
+    } catch {
+      // Private mode or blocked storage: the level just is not remembered.
+    }
+  }, []);
+  const toggleMute = useCallback(() => setMuted((m) => !m), []);
+
   const contextFor = useCallback((rate: number): AudioContext => {
     const Ctor =
       window.AudioContext ||
@@ -483,6 +540,7 @@ export function useAudition(
         const url = URL.createObjectURL(file);
         objectUrlRef.current = url;
         const audio = new Audio();
+        audio.volume = levelRef.current;
         audioRef.current = audio;
         audio.src = url;
         audio.onloadedmetadata = () => setDuration(audio.duration || next.duration || 0);
@@ -643,5 +701,17 @@ export function useAudition(
     hasNext: index >= 0 && index < queue.length - 1,
   };
 
-  return { ...state, play, toggle, seek, stop, next: () => skip(1), previous: () => skip(-1) };
+  return {
+    ...state,
+    play,
+    toggle,
+    seek,
+    stop,
+    next: () => skip(1),
+    previous: () => skip(-1),
+    volume,
+    muted,
+    setVolume,
+    toggleMute,
+  };
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Play, Pause, SkipBack, SkipForward, X, Loader2, FilePlus2, FolderOpen } from 'lucide-react';
+import { Play, Pause, SkipBack, SkipForward, X, Loader2, FilePlus2, FolderOpen, Volume2, VolumeX } from 'lucide-react';
 import type { AuditionState } from '@/hooks/useAudition';
 
 /**
@@ -38,6 +38,11 @@ interface PlayerBarProps extends AuditionState {
   /** Offered when the track's audio was never given to the app. */
   onAddAudio?: () => void;
   onConnectFolder?: () => void;
+  /** 0 to 1. The control is drawn only when a handler is given. */
+  volume?: number;
+  muted?: boolean;
+  onVolume?: (level: number) => void;
+  onMute?: () => void;
 }
 
 export function PlayerBar({
@@ -57,6 +62,10 @@ export function PlayerBar({
   onClose,
   onAddAudio,
   onConnectFolder,
+  volume,
+  muted,
+  onVolume,
+  onMute,
 }: PlayerBarProps) {
   const barRef = useRef<HTMLDivElement>(null);
   // While dragging, the thumb follows the finger and the playhead does not move
@@ -157,6 +166,32 @@ export function PlayerBar({
           <p className="truncate text-xs font-medium leading-tight text-foreground">{track.title}</p>
           <p className="truncate text-[0.625rem] leading-tight text-muted-foreground">{subtitle}</p>
         </div>
+
+        {/* Not on a phone: there the hardware buttons do this, and the row has
+            no room. The range is a real input, so arrow keys work on it. */}
+        {onVolume && (
+          <div className="hidden shrink-0 items-center gap-1 sm:flex">
+            <button
+              onClick={onMute}
+              aria-label={muted || volume === 0 ? 'Unmute' : 'Mute'}
+              aria-pressed={muted}
+              className={control}
+            >
+              {muted || volume === 0 ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+            </button>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={muted ? 0 : (volume ?? 1)}
+              onChange={(e) => onVolume(Number(e.target.value))}
+              aria-label="Volume"
+              style={{ '--progress': `${(muted ? 0 : (volume ?? 1)) * 100}%` } as React.CSSProperties}
+              className="player-range w-20"
+            />
+          </div>
+        )}
 
         <button onClick={onClose} aria-label="Close player" className={control}>
           <X className="h-4 w-4" />
