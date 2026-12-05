@@ -26,6 +26,18 @@
 
 import { SQLiteDatabase } from '@/lib/onelibrary/sqlite';
 import type { Track, Playlist, RekordboxDatabase } from '@/types/rekordbox';
+import {
+  qUncompress,
+  decodeQuickCues,
+  decodeLoops,
+  decodeBeatData,
+  decodeTrackDataSampleRate,
+  beatGridFromMarkers,
+  cuesFromSlots,
+  validSampleRate,
+  type EngineSlot,
+  type EngineBeatMarker,
+} from './engine-blobs';
 
 export const ENGINE_DB_RELPATH = ['Engine Library', 'Database2', 'm.db'] as const;
 
@@ -73,6 +85,11 @@ export interface EngineLibrary extends RekordboxDatabase {
    * library — which is how we know a salvage is not somebody else's music.
    */
   pdbImportKey?: number;
+  /**
+   * Why cues or beat grids could not be read, if any. Only set by
+   * {@link readEngineLibraryWithCues}. Never fatal: the playlists are intact.
+   */
+  cueWarnings?: string[];
 }
 
 /**
@@ -84,6 +101,10 @@ export interface EngineLibrary extends RekordboxDatabase {
  * difference is what made the original recovery possible.
  */
 export function readEngineLibrary(image: Uint8Array): EngineLibrary {
+  return readCore(image).library;
+}
+
+function readCore(image: Uint8Array): { library: EngineLibrary; db: SQLiteDatabase } {
   let db: SQLiteDatabase;
   try {
     db = new SQLiteDatabase(image);
@@ -163,5 +184,90 @@ export function readEngineLibrary(image: Uint8Array): EngineLibrary {
 
   const pdbImportKey = engineTracks.find((t) => t.pdbImportKey)?.pdbImportKey ?? undefined;
 
-  return { tracks, playlists: roots, pdbImportKey: pdbImportKey ?? undefined };
+  return { library: { tracks, playlists: roots, pdbImportKey: pdbImportKey ?? undefined }, db };
+}
+
+interface PerfRow {
+  trackId: number;
+  trackData: Uint8Array | null;
+  quickCues: Uint8Array | null;
+  loops: Uint8Array | null;
+  beatData: Uint8Array | null;
+}
+
+const isBytes = (v: unknown): v is Uint8Array => v instanceof Uint8Array && v.length > 0;
+
+/**
+ * As {@link readEngineLibrary}, then fills `cues` and `beatGrid` from the
+ * `PerformanceData` table (decoders and sources: `engine-blobs.ts`). Async because
+ * inflating uses `DecompressionStream`.
+ *
+ * Never throws for anything cue-related: a track whose blobs cannot be read comes
+ * back without cues and a note in `cueWarnings`. Playlists are not affected.
+ * `readEngineLibrary` itself is unchanged and stays synchronous.
+ */
+export async function readEngineLibraryWithCues(image: Uint8Array): Promise<EngineLibrary> {
+  const { library, db } = readCore(image);
+  const warnings: string[] = [];
+  const warn = (m: string) => {
+    if (warnings.length < 20 && !warnings.includes(m)) warnings.push(m);
+  };
+
+  let rows: PerfRow[];
+  try {
+    rows = db.select('PerformanceData') as unknown as PerfRow[];
+  } catch {
+    return library; // No such table (or it did not survive): nothing to add, nothing to report.
+  }
+  if (rows.length > 0 && typeof DecompressionStream === 'undefined') {
+    warn('This browser cannot decompress Engine performance data, so cue points and beat grids were not read.');
+    library.cueWarnings = warnings;
+    return library;
+  }
+
+  const byId = new Map(library.tracks.map((t) => [t.id, t]));
+  let failed = 0;
+  const inflate = async <T,>(blob: unknown, decode: (b: Uint8Array) => T): Promise<T | undefined> => {
+    if (!isBytes(blob)) return undefined;
+    try {
+      return decode(await qUncompress(blob));
+    } catch {
+      failed++;
+      return undefined;
+    }
+  };
+
+  for (const row of rows) {
+    const track = byId.get(row?.trackId);
+    if (!track) continue;
+    try {
+      const grid = await inflate(row.beatData, decodeBeatData);
+      let rate = (await inflate(row.trackData, decodeTrackDataSampleRate)) ?? 0;
+      if (!validSampleRate(rate) && grid) rate = grid.sampleRate;
+      if (!validSampleRate(rate)) continue;
+
+      const hot: EngineSlot[] = (await inflate(row.quickCues, decodeQuickCues)) ?? [];
+      let loops: EngineSlot[] = [];
+      if (isBytes(row.loops)) {
+        try {
+          loops = decodeLoops(row.loops);
+        } catch {
+          // Documented as uncompressed; if a writer compressed them after all, try that.
+          loops = (await inflate(row.loops, decodeLoops)) ?? [];
+        }
+      }
+      const cues = cuesFromSlots(hot, loops, rate);
+      if (cues.length > 0) track.cues = cues;
+      const markers: EngineBeatMarker[] = grid?.markers ?? [];
+      const tempos = beatGridFromMarkers(markers, rate);
+      if (tempos.length > 0) track.beatGrid = tempos;
+    } catch {
+      failed++;
+    }
+  }
+  if (failed > 0) {
+    warn(`Some cue point or beat grid data could not be read (${failed} unreadable); those tracks come back without it.`);
+  }
+  if (warnings.length > 0) library.cueWarnings = warnings;
+  return library;
 }
