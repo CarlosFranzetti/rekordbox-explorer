@@ -1,7 +1,8 @@
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { LifeBuoy, Loader2, FileUp } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Modal } from '@/components/ui/modal';
 import { RecoveryReportView } from '@/components/RecoveryReportView';
 import { attemptRecovery, toRekordboxXml, type RecoveryReport } from '@/lib/recovery';
 import { rootFromLibraryFiles, type LibraryFilesRoot } from '@/lib/recovery/from-files';
@@ -22,6 +23,7 @@ const code = 'rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground';
 /** `trigger` replaces the built-in button: it is given the function that opens the dialog. */
 export function RecoverFromFilesDialog({ trigger }: { trigger?: (open: () => void) => ReactNode } = {}) {
   const [open, setOpen] = useState(false);
+  const titleId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [picked, setPicked] = useState<Pick<LibraryFilesRoot, 'recognised' | 'ignored'> | null>(null);
@@ -74,9 +76,11 @@ export function RecoverFromFilesDialog({ trigger }: { trigger?: (open: () => voi
     setTimeout(() => URL.revokeObjectURL(url), 30_000);
   }
 
-  if (!open) {
-    if (trigger) return <>{trigger(() => setOpen(true))}</>;
-    return (
+  // The trigger stays mounted while the dialog is open, so focus has somewhere
+  // to return to when it closes.
+  const opener = trigger ? (
+    trigger(() => setOpen(true))
+  ) : (
       <Button
         variant="ghost"
         size="sm"
@@ -86,18 +90,19 @@ export function RecoverFromFilesDialog({ trigger }: { trigger?: (open: () => voi
         <LifeBuoy className="h-4 w-4" />
         Library will not open? Recover playlists from the database files
       </Button>
-    );
-  }
+  );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/60 p-4">
-      <div
-        role="dialog"
-        aria-label="Recover playlists from files"
+    <>
+      {opener}
+      {open && (
+      <Modal
+        labelledBy={titleId}
+        onClose={close}
         className="my-8 w-full max-w-lg space-y-4 rounded-lg border border-border bg-card p-4 text-left shadow-xl"
       >
         <div className="flex items-center justify-between">
-          <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
+          <h2 id={titleId} className="flex items-center gap-2 text-base font-semibold text-foreground">
             <LifeBuoy className="h-4 w-4" />
             Recover from files
           </h2>
@@ -221,7 +226,8 @@ export function RecoverFromFilesDialog({ trigger }: { trigger?: (open: () => voi
             </p>
           </>
         )}
-      </div>
-    </div>
+      </Modal>
+      )}
+    </>
   );
 }

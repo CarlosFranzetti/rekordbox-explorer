@@ -45,7 +45,8 @@ async function pick(container: HTMLElement, files: File[]) {
 
 describe('RecoverFromFilesDialog', () => {
   it('opens as a dialog, explains where the files live, and takes any file type', async () => {
-    const { container } = render(<RecoverFromFilesDialog />);
+    render(<RecoverFromFilesDialog />);
+    const container = document.body;
     await open(container);
     expect(container.querySelector('[role=dialog]')).not.toBeNull();
     const text = container.textContent ?? '';
@@ -68,7 +69,8 @@ describe('RecoverFromFilesDialog', () => {
     Object.defineProperty(URL, 'revokeObjectURL', { value: vi.fn(), configurable: true });
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
 
-    const { container } = render(<RecoverFromFilesDialog />);
+    render(<RecoverFromFilesDialog />);
+    const container = document.body;
     await open(container);
     await pick(container, [file('m 2.db', ENGINE), file('holiday.jpg', new Uint8Array([0xff, 0xd8, 0xff, 1, 2, 3]))]);
 
@@ -93,7 +95,8 @@ describe('RecoverFromFilesDialog', () => {
   });
 
   it('says plainly that nothing was read when no file is a library file', async () => {
-    const { container } = render(<RecoverFromFilesDialog />);
+    render(<RecoverFromFilesDialog />);
+    const container = document.body;
     await open(container);
     await pick(container, [file('holiday.jpg', new Uint8Array([0xff, 0xd8, 0xff, 1, 2, 3]))]);
     expect(container.textContent).toContain('nothing was read');

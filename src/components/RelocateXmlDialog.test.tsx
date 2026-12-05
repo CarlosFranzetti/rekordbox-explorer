@@ -52,7 +52,8 @@ describe('relocatedName', () => {
 
 describe('RelocateXmlDialog', () => {
   it('stays out of the way until asked for, then says the original is safe', () => {
-    const { container } = render(<RelocateXmlDialog />);
+    render(<RelocateXmlDialog />);
+    const container = document.body;
     expect(container.querySelector('[role="dialog"]')).toBeNull();
     act(() => container.querySelector('button')!.click());
     const dialog = container.querySelector('[role="dialog"]')!;
