@@ -21,6 +21,7 @@
 import { assessPdb, assessSqlite, describeSidecar, type Assessment } from './assess';
 import { readEngineLibraryWithCues, ENGINE_DB_RELPATH, type EngineLibrary } from './engine';
 import { toRekordboxXml, countEntries } from './xml';
+import { salvagePdb } from './pdb-salvage';
 import { parseRekordboxDatabaseFromFile } from '@/lib/rekordbox-parser';
 import { decrypt, DEFAULT_KEY } from '@/lib/onelibrary/sqlcipher';
 import { readOneLibraryImage } from '@/lib/onelibrary/reader';
@@ -122,6 +123,59 @@ function countPlaylists(db: RekordboxDatabase): number {
  * Never throws for a damaged source — a source that cannot be read is reported
  * with its error so the user can see *all* the evidence, which is the point.
  */
+/**
+ * A second reading of export.pdb that ignores the file's own index.
+ *
+ * The ordinary reader follows each table's chain of pages from the header, so
+ * one damaged link hides every intact page after it. The salvage reader finds
+ * pages by scanning instead. It is used only where it brings back MORE — it can
+ * also resurrect rows the DJ had deleted, from stale pages, so it is not the
+ * default — except for the HISTORY set lists, which the ordinary reader does
+ * not read at all and which are added whenever they are found.
+ */
+function applySalvage(source: RecoverySource, bytes: Uint8Array, fileName: string): void {
+  // exportExt.pdb reuses the page-type numbers for different tables.
+  if (fileName.toLowerCase() !== 'export.pdb') return;
+  let salvage;
+  try {
+    salvage = salvagePdb(bytes);
+  } catch {
+    return; // It is written never to throw; if it does, the ordinary reading stands.
+  }
+  const found = salvage.database;
+  const history = found.playlists.filter((p) => p.isFolder && p.name === 'HISTORY');
+  const ordinaryLists = found.playlists.filter((p) => !history.includes(p));
+  const foundPlaylists = countPlaylists({ tracks: [], playlists: ordinaryLists });
+  const hadTracks = source.trackCount ?? 0;
+  const hadPlaylists = source.playlistCount ?? 0;
+
+  if (!source.library || foundPlaylists > hadPlaylists || (foundPlaylists === hadPlaylists && found.tracks.length > hadTracks)) {
+    if (found.tracks.length === 0 && foundPlaylists === 0 && history.length === 0) return;
+    source.library = found;
+    source.trackCount = found.tracks.length;
+    source.playlistCount = countPlaylists(found);
+    source.error = undefined;
+    source.label += ' (page scan)';
+    source.sidecarNotes.push(
+      `Read by scanning every page instead of following the file's index: ${found.tracks.length} tracks and ${foundPlaylists} playlists, ` +
+        `against ${hadTracks} and ${hadPlaylists} the ordinary way. Playlists or tracks you had deleted may reappear.`,
+      ...salvage.notes
+    );
+    return;
+  }
+  if (history.length > 0 && source.library) {
+    const known = new Set(source.library.tracks.map((t) => t.id));
+    const usable = history.filter((folder) => folder.children.some((p) => p.trackIds.some((id) => known.has(id))));
+    if (usable.length > 0) {
+      source.library = { ...source.library, playlists: [...source.library.playlists, ...usable] };
+      source.playlistCount = countPlaylists(source.library);
+      source.sidecarNotes.push(
+        `${salvage.historyPlaylists} set list${salvage.historyPlaylists === 1 ? '' : 's'} recorded by the players were found and added under HISTORY.`
+      );
+    }
+  }
+}
+
 export async function attemptRecovery(root: FileSystemDirectoryHandle): Promise<RecoveryReport> {
   const sources: RecoverySource[] = [];
 
@@ -146,6 +200,7 @@ export async function attemptRecovery(root: FileSystemDirectoryHandle): Promise<
     } catch (err) {
       source.error = err instanceof Error ? err.message : 'Could not be parsed.';
     }
+    applySalvage(source, bytes, path[path.length - 1]);
     sources.push(source);
   }
 
