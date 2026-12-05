@@ -71,6 +71,30 @@ function readTablePointers(view: DataView, numTables: number, fileLength: number
   return out;
 }
 
+/**
+ * Pages that are neither blank nor a real page. A real page begins with four
+ * zero bytes and then its own index (Deep Symmetry, "Page header"), which makes
+ * an overwritten one easy to tell apart without reading its rows.
+ */
+function garbledPageCount(bytes: Uint8Array, view: DataView, lenPage: number, pages: number): number {
+  let garbled = 0;
+  for (let page = 1; page < pages; page++) {
+    const start = page * lenPage;
+    if (start + 8 > bytes.length) break;
+    const headerOk = view.getUint32(start, true) === 0 && view.getUint32(start + 4, true) === page;
+    if (headerOk) continue;
+    let allZero = true;
+    for (let i = start; i < start + lenPage && i < bytes.length; i++) {
+      if (bytes[i] !== 0) {
+        allZero = false;
+        break;
+      }
+    }
+    if (!allZero) garbled++;
+  }
+  return garbled;
+}
+
 /** Pages on a table's chain that are entirely zero. Each page is counted once. */
 function blankPagesInChains(
   bytes: Uint8Array,
@@ -186,7 +210,9 @@ export function assessPdb(bytes: Uint8Array): Assessment {
     };
   }
 
-  if (present >= expected && blank === 0) {
+  const garbled = garbledPageCount(bytes, view, lenPage, Math.min(present, expected));
+
+  if (present >= expected && blank === 0 && garbled === 0) {
     return {
       health: 'ok',
       completeness: 1,
@@ -217,6 +243,27 @@ export function assessPdb(bytes: Uint8Array): Assessment {
       detail,
     };
   }
+
+  // A page is either untouched (all zero) or starts with a header that names
+  // its own position. Anything else is a page overwritten with other data —
+  // erased flash reads back as 0xFF, for one. Zero pages were caught above;
+  // this catches the rest, which used to pass as "complete, 100% present"
+  // while the playlists on those pages were gone.
+  if (garbled > 0) {
+    detail.push(`${garbled} pages do not start with a valid page header.`);
+    return {
+      health: 'damaged',
+      completeness: (present - garbled) / Math.max(1, present),
+      pagesPresent: present,
+      pagesExpected: expected,
+      pagesBlank: blank,
+      summary:
+        `${garbled} of this database's ${present} pages have been overwritten with other data, so whatever was on them — ` +
+        'tracks or playlists — is missing. The file is the right size; it is not cut short.',
+      detail,
+    };
+  }
+
 
   return {
     health: blank > present / 2 ? 'unwritten' : 'damaged',

@@ -446,6 +446,18 @@ export function useAudition(
           return;
         }
 
+        // An empty file is not a format problem and must not be described as
+        // one: "the track is fine and will play on a CDJ" is false for it.
+        if (file.size === 0) {
+          setError(
+            `${next.filePath.split('/').pop() || 'This file'} is empty (0 bytes). It was not copied to the drive ` +
+              'completely and will not play on a player either. Export or copy that track again.'
+          );
+          setLoading(false);
+          setPlaying(false);
+          return;
+        }
+
         const format = formatFor(next.filePath);
 
         if (format.playback === 'unsupported') {

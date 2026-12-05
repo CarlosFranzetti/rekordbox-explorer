@@ -32,6 +32,8 @@ function makePdb(actualPages: number, declaredPages: number, blankFrom = Infinit
   for (let p = 1; p < Math.min(actualPages, blankFrom); p++) view.setUint32(p * PAGE + 12, p + 1, true); // next_page
   // Give every non-blank page a byte so it is not counted as unwritten.
   for (let p = 0; p < Math.min(actualPages, blankFrom); p++) bytes[p * PAGE + 0x30] = 0xaa;
+  // Every written page names its own position, as real pages do.
+  for (let p = 1; p < Math.min(actualPages, blankFrom); p++) view.setUint32(p * PAGE + 4, p, true);
   return bytes;
 }
 

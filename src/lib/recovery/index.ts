@@ -197,9 +197,15 @@ export async function attemptRecovery(root: FileSystemDirectoryHandle, options: 
   const sources: RecoverySource[] = [];
 
   // 1. Legacy PDB databases.
+  const seenLegacy = new Set<string>();
   for (const { path, label } of LEGACY_FILES) {
     const file = await getFile(root, path);
     if (!file) continue;
+    // FAT and exFAT ignore case, so `export.pdb` and `EXPORT.PDB` are the same
+    // file there and were being listed as two libraries.
+    const sameFile = `${path.join('/').toLowerCase()}:${file.size}:${file.lastModified}`;
+    if (seenLegacy.has(sameFile)) continue;
+    seenLegacy.add(sameFile);
     const bytes = new Uint8Array(await file.arrayBuffer());
     const source: RecoverySource = {
       kind: 'legacy',

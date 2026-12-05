@@ -133,8 +133,12 @@ class VirtualDirectoryHandle {
   }
 
   async *entries(): AsyncGenerator<[string, VirtualDirectoryHandle | VirtualFileHandle]> {
-    for (const [name, child] of this.node.dirs) yield [name, new VirtualDirectoryHandle(child)];
-    for (const [name, file] of this.node.files) yield [name, new VirtualFileHandle(name, file)];
+    // The names as they are on the disk, not the normalised keys they are
+    // looked up by. macOS writes decomposed names; anything that records a path
+    // for another program (a rebuilt XML, say) has to carry the real one, or
+    // that program will not find the file.
+    for (const child of this.node.dirs.values()) yield [child.name, new VirtualDirectoryHandle(child)];
+    for (const file of this.node.files.values()) yield [file.name, new VirtualFileHandle(file.name, file)];
   }
 
   async *values(): AsyncGenerator<VirtualDirectoryHandle | VirtualFileHandle> {

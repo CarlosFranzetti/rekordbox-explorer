@@ -59,3 +59,19 @@ function readBytes(file: Blob): Promise<ArrayBuffer> {
     reader.readAsArrayBuffer(file);
   });
 }
+
+/**
+ * A library the parser refused outright. Its own words ("Invalid page length:
+ * 0") are for a developer; this is for the person holding the drive.
+ */
+export function describeUnreadableLibrary(reason: string): string {
+  const why = /too small/i.test(reason)
+    ? 'It is empty or only a few bytes long, so it was never written to the drive properly.'
+    : /page length|number of tables|header/i.test(reason)
+      ? 'Its first page, which says how the rest is laid out, is blank or damaged.'
+      : 'It is not laid out the way a rekordbox database should be.';
+  return (
+    `The library file could not be read. ${why} ${MUSIC_IS_FINE} ` +
+    'The rest of the file, or another copy of the library on the drive, may still be readable: use “Recover a damaged library” below.'
+  );
+}

@@ -116,6 +116,17 @@ export function unsupportedMessage(info: FormatInfo): string {
       'and Edge can play it while some Linux builds of Chromium cannot.'
     );
   }
+  // The browser plays this format and this one file still failed. That is not
+  // a preview limitation: the file is damaged, cut short, or not what its name
+  // says. Telling a DJ it "is fine and will play on a CDJ" would send a broken
+  // track to a gig.
+  if (info.playback === 'native') {
+    return (
+      `This file could not be played, although this browser plays ${info.label}. It is probably damaged, ` +
+      'cut short, or not really the format its name says. Check it on a computer before relying on it — ' +
+      'it may not play on a player either.'
+    );
+  }
   return (
     `This browser cannot preview ${info.label} files. The track itself is fine and will play ` +
     'on a CDJ — only the in-browser preview is unavailable.'

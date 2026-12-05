@@ -151,6 +151,7 @@ export function identifyFile(bytes: Uint8Array, fileName = ''): FileIdentificati
     kind: 'unknown',
     parseable: false,
     message:
-      'That file is not a rekordbox database. Look for PIONEER/rekordbox/export.pdb on the USB.',
+      'That does not look like a rekordbox database. If you picked something else, look for PIONEER/rekordbox/export.pdb ' +
+      'on the USB. If this IS that file, its first page is damaged — “Recover a damaged library” can often read past that.',
   };
 }

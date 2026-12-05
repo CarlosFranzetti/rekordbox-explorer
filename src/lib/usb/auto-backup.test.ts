@@ -21,6 +21,9 @@ function validDb(seed: number): Uint8Array {
     view.setUint32(0x1c + t * 16 + 8, 1, true); // first_page
     view.setUint32(0x1c + t * 16 + 12, 1, true); // last_page
   }
+  // Page 1 starts as a real page does: four zero bytes, then its own index.
+  view.setUint32(4096, 0, true);
+  view.setUint32(4096 + 4, 1, true);
   return bytes;
 }
 

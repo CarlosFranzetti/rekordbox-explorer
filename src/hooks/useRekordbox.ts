@@ -14,7 +14,7 @@ import { readOneLibraryFromDrive } from '@/lib/onelibrary/load';
 import { createVirtualRoot, isDirectoryInputSupported, looksLikeDirectoryPick } from '@/lib/virtual-fs';
 import { addLooseFiles, type LooseAudio } from '@/lib/audio/loose';
 import { picksAreCopied } from '@/lib/device';
-import { describeLibraryDamage } from '@/lib/library-damage';
+import { describeLibraryDamage, describeUnreadableLibrary } from '@/lib/library-damage';
 import { getSettings } from '@/hooks/useSettings';
 import { canWriteToDirectory, supportsWriteAccess } from '@/lib/usb/fs';
 import { runAutoBackup } from '@/lib/usb/auto-backup';
@@ -244,14 +244,14 @@ export function useRekordbox() {
 
           // Show error toast for user feedback
           toast({
-            title: 'Parse Error',
+            title: 'This library could not be read',
             description: errorMessage,
             variant: 'destructive',
           });
 
           setStatus({
             type: 'error',
-            message: `Failed to parse Rekordbox database: ${errorMessage}`,
+            message: describeUnreadableLibrary(errorMessage),
           });
         }
       } else {
@@ -561,14 +561,14 @@ export function useRekordbox() {
       const errorMessage = parseError instanceof Error ? parseError.message : 'Unknown error';
 
       toast({
-        title: 'Parse Error',
+        title: 'This library could not be read',
         description: errorMessage,
         variant: 'destructive',
       });
 
       setStatus({
         type: 'error',
-        message: `Failed to parse Rekordbox database: ${errorMessage}`,
+        message: describeUnreadableLibrary(errorMessage),
       });
     }
   }, [toast, addAudioFiles]);

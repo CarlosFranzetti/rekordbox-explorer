@@ -80,3 +80,32 @@ describe('a real rekordbox export', () => {
     expect(salvage.database.playlists.length).toBeGreaterThan(0);
   });
 });
+
+describe('a real export with pages overwritten', () => {
+  // Found by an independent tester: with its middle third overwritten by 0xFF
+  // (what erased flash reads back as) the file was called "Complete · 100%
+  // present" and loaded with a success message, while both playlists were gone.
+  it('is not called complete when pages are overwritten with 0xFF', () => {
+    const bytes = real('export.pdb').slice();
+    const third = Math.floor(bytes.length / 3 / 4096) * 4096;
+    bytes.fill(0xff, third, third * 2);
+    const a = assessPdb(bytes);
+    expect(a.health).toBe('damaged');
+    expect(a.summary).toMatch(/overwritten/);
+    expect(a.summary).not.toMatch(/cut short\b.*%/);
+  });
+
+  it('warns when such a library loads with tracks but without its playlists', async () => {
+    const bytes = real('export.pdb').slice();
+    const third = Math.floor(bytes.length / 3 / 4096) * 4096;
+    bytes.fill(0xff, third, third * 2);
+    const damage = await describeLibraryDamage(new Blob([bytes]), 6);
+    expect(damage).not.toBeNull();
+    expect(damage!.message).toMatch(/incomplete/i);
+  });
+
+  it('still calls the untouched file healthy', () => {
+    expect(assessPdb(real('export.pdb')).health).toBe('ok');
+    expect(assessPdb(real('exportExt.pdb')).health).toBe('ok');
+  });
+});
