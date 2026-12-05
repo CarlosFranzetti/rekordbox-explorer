@@ -12,7 +12,7 @@ const ONELIB = fixture('onelibrary-sample.db');
 // jsdom's File has no arrayBuffer(); browsers all do, and the code under test uses it.
 function file(name: string, input: Uint8Array | string = 'x'): File {
   const bytes = typeof input === 'string' ? new TextEncoder().encode(input) : input;
-  const f = new File([bytes], name);
+  const f = new File([bytes as BlobPart], name);
   const buf = (b: Uint8Array) => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
   Object.defineProperty(f, 'arrayBuffer', { value: async () => buf(bytes) });
   Object.defineProperty(f, 'slice', {
