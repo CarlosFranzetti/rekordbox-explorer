@@ -189,7 +189,7 @@ export const TrackTable = memo(function TrackTable({ tracks, sortColumn, sortDir
     } else {
       const active = document.activeElement;
       if (active instanceof HTMLElement && el.contains(active) && active.dataset.index) {
-        scrollRowIntoView(Number(active.dataset.index));
+        active.scrollIntoView({ block: 'nearest' });
       }
     }
   }, [scrollRowIntoView]);
@@ -232,7 +232,9 @@ export const TrackTable = memo(function TrackTable({ tracks, sortColumn, sortDir
     const row = scrollRef.current?.querySelector<HTMLElement>(`tbody tr[data-index="${index}"]`);
     if (row) {
       pendingFocus.current = null;
-      row.focus({ preventScroll: true });
+      // The browser finishes the scroll exactly (row heights are measured, not
+      // known), keeping the row clear of the sticky header via scroll-padding.
+      row.focus();
     }
   });
 
@@ -426,7 +428,7 @@ export const TrackTable = memo(function TrackTable({ tracks, sortColumn, sortDir
   );
 
   return (
-    <div ref={scrollRef} onScroll={handleScroll} className="h-full overflow-auto">
+    <div ref={scrollRef} onScroll={handleScroll} className="h-full overflow-auto" style={{ scrollPaddingTop: 40 }}>
       <table
         aria-rowcount={tracks.length + 1}
         className="w-full caption-bottom text-sm table-fixed"
