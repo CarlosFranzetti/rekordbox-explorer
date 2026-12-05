@@ -13,6 +13,34 @@ export interface Track {
   dateAdded: Date;
   label?: string;
   year?: number;
+  /**
+   * Cue points, hot cues and loops. Only present where a source carries them:
+   * the analysis files on the stick, or an Engine DJ library. export.pdb itself
+   * holds none, so a library read from it alone leaves this undefined.
+   */
+  cues?: TrackCue[];
+  /** The beat grid, as the points where the tempo is (re)stated. */
+  beatGrid?: TrackTempo[];
+}
+
+export interface TrackCue {
+  kind: 'memory' | 'hot';
+  /** 1 = A, 2 = B … Only for hot cues. */
+  hotCueNumber?: number;
+  /** Position in milliseconds from the start of the audio. */
+  timeMs: number;
+  /** Set when the cue is a loop. */
+  loopEndMs?: number;
+  rgb?: [number, number, number];
+  comment?: string;
+}
+
+export interface TrackTempo {
+  /** Where this tempo starts, in milliseconds. */
+  timeMs: number;
+  bpm: number;
+  /** Which beat of the bar falls at `timeMs`: 1 to 4. */
+  beatInBar: 1 | 2 | 3 | 4;
 }
 
 export interface Playlist {
