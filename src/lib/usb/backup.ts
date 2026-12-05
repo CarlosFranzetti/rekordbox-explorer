@@ -120,6 +120,8 @@ export const MIN_BACKUP_LIMIT = 3;
 export const MAX_BACKUP_LIMIT = 20;
 
 const SET_MANIFEST_FILE = 'backup.json';
+/** Folders in the primary vault that hold a rescue package, not a snapshot. */
+export const RESCUE_FOLDER_PREFIX = 'RESCUE_';
 const VAULT_INDEX_FILE = 'manifest.json';
 
 /**
@@ -297,6 +299,9 @@ async function readVaultSets(
   const sets: BackupSet[] = [];
   for (const entry of await listDirectoryNames(vault)) {
     if (entry.kind !== 'directory') continue;
+    // A rescue package (`recovery/rescue-package.ts`) lives beside the snapshots
+    // and is not one: no backup.json, never listed, never rotated or restored.
+    if (entry.name.startsWith(RESCUE_FOLDER_PREFIX)) continue;
 
     const setDir = await getDirectory(vault, [entry.name]);
     if (!setDir) continue;
