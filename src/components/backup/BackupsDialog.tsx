@@ -885,7 +885,7 @@ export function BackupsDialog({
                     {BACKUP_REASON_LABEL[set.reason] ?? set.reason}
                   </span>
                   <span className="text-xs text-muted-foreground">
-                    {formatFileSize(totalSize(set))} × {set.vaults.length}
+                    {totalSize(set) === 0 ? '0 bytes' : formatFileSize(totalSize(set))} × {set.vaults.length}
                   </span>
                   {set.vaults.length === 2 ? (
                     <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
