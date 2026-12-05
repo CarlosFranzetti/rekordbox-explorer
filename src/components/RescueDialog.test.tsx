@@ -102,7 +102,7 @@ describe('RescueDialog on a drive it can only read', () => {
 describe('Recover from a rescue zip', () => {
   const pick = async (bytes: Uint8Array, name: string) => {
     const input = document.querySelector<HTMLInputElement>('input[aria-label="Rescue zip"]')!;
-    const file = new File([bytes], name, { type: 'application/zip' });
+    const file = new File([new Uint8Array(bytes)], name, { type: 'application/zip' });
     // jsdom's File has no arrayBuffer(); a browser's does.
     Object.defineProperty(file, 'arrayBuffer', { value: async () => bytes.slice().buffer });
     Object.defineProperty(input, 'files', { value: [file], configurable: true });
