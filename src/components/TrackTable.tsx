@@ -192,7 +192,7 @@ export const TrackTable = memo(function TrackTable({ tracks, sortColumn, sortDir
         active.scrollIntoView({ block: 'nearest' });
       }
     }
-  }, [scrollRowIntoView]);
+  }, []);
 
   const handleScroll = useCallback(() => {
     const el = scrollRef.current;
