@@ -1,9 +1,13 @@
 # Rekordbox Explorer — Technical Reference
 
 > **Branch note.** This describes the architecture of the **editor** release, which lives
-> on **`for-later`** — not on `main`. `main` is the stable viewer: `src/lib/rekordbox-parser.ts`
-> plus the components, with no `lib/pdb/`, `lib/usb/` or `lib/export/`. See `memorystate.md`
-> for why, and `roadmap.md` for what re-lands where.
+> on **`for-later`** — with `main` differences marked. `main` is the stable viewer:
+> `src/lib/rekordbox-parser.ts` plus the components, with no `lib/pdb/` (the playlist writer),
+> `lib/export/`, `commit.ts` or device registry — but **with** the backup half of `lib/usb/`
+> (`fs`, `backup`, `auto-backup`, `recovery-note`) and, since 2026-12-05, a much larger
+> `lib/recovery/`, plus `lib/anlz/`, `lib/tags/`, `lib/device.ts` and `lib/library-damage.ts`
+> that **`for-later` does not have**. See `memorystate.md` for why, and `roadmap.md` P2 for
+> what must be ported.
 
 How it is built and why. Format details live in `research_playlistHelp.md`.
 
@@ -27,11 +31,13 @@ No backend, no state library, no data-fetching library — there is no network t
                                      │
                      ┌───────────────┴─────────────────────┐
   lib/usb/           │ commit · backup · fs · recovery-note │  drive I/O, orchestration
-  lib/recovery/      │ assess · engine · xml                │  read-only triage
+  lib/recovery/      │ assess · engine · xml · pdb-salvage  │  read-only triage
+                     │ from-files · rebuild  (main)         │
                      └───────────────┬─────────────────────┘
                                      │
   lib/pdb/           │ playlists · structure · devicesql    │  pure binary codec
   lib/audio/         │ formats · aiff · wav                 │  pure binary codec
+  lib/anlz/ · tags/  │ analysis files · audio tags (main)   │  pure readers, header-only
   lib/               │ playlist-draft · export/ · zip       │  pure logic
 ```
 
@@ -57,7 +63,17 @@ imports below `hooks/`. No `DataView` above `lib/`.
 | `lib/zip.ts` | Store-only ZIP writer for backup archives. |
 | `lib/audio/formats.ts` | Runtime codec probe → `native` \| `decode` \| `unsupported`. Cached per extension. |
 | `lib/audio/aiff.ts` · `wav.ts` | Hand-written PCM decoders. No audio dependency in the tree. |
-| `lib/recovery/{assess,engine,xml}.ts` | Damaged-drive triage, Engine DJ reader, XML emitter. Read-only. |
+| `lib/recovery/{assess,engine,xml}.ts` | Damaged-drive triage, Engine DJ reader, XML emitter. Read-only. `assess.ts` measures a PDB against the last page a table uses (`max(last_page)+1`), **not** `next_unused_page`. |
+| `lib/recovery/engine-blobs.ts` (`main`) | Decoders for Engine `PerformanceData` blobs: quick cues, loops, beat data, track data (Qt-compressed). Bounded; throws only `BlobError`. |
+| `lib/recovery/pdb-salvage.ts` (`main`) | Reads `export.pdb` by scanning every page, ignoring the file's index. Also HISTORY set lists (types 11/12). Never throws. |
+| `lib/recovery/from-files.ts` (`main`) | Places individually picked files at drive paths inside a `virtual-fs` root so recovery runs on a phone. |
+| `lib/recovery/rebuild.ts` · `rebuild-tags.ts` (`main`) | Joins audio tags with `USBANLZ` analysis into a collection with cues and grids; optional folder-per-album playlists. |
+| `lib/recovery/index.ts` | `attemptRecovery`: legacy, OneLibrary, Engine and `kind: 'backup'` sources; page-scan salvage via `applySalvage`; ranks and emits XML. |
+| `lib/anlz/` (`main`) | `parseAnlz`, `mergeAnlz` for `ANLZ0000.DAT/.EXT/.2EX`. See its README for what is read and what is not. |
+| `lib/tags/` (`main`) | `readTags(blob)` for MP3, AIFF, WAV, FLAC, M4A, Ogg. Reads headers only (`bytesRead`), via `FileReader`. |
+| `lib/device.ts` (`main`) | `picksAreCopied()` — touch device with no folder picker (an iPhone copies every picked file first). |
+| `lib/library-damage.ts` (`main`) | `describeLibraryDamage(file, trackCount)` — turns an `assessPdb` result into what a DJ is told after a load. |
+| `lib/virtual-fs.ts` (`main`) | Read-only directory handle over a `FileList`; what lets recovery and the browser run on Firefox, Safari and picked files. |
 
 ## 4. The write pipeline
 
@@ -88,6 +104,8 @@ and points at the on-drive `.txt`.
     2026-08-05T00-30-12-345Z_pre-write/
       export.pdb
       exportExt.pdb
+      exportLibrary.db                        ← `main`, format version 2, when the drive has it,
+      exportLibrary.db-wal / -shm             ←   with its `-wal`/`-shm`: a set, never separately
       backup.json                             ← self-describing: sizes + SHA-256
   PIONEER/rekordbox/
     export.pdb                                ← the live library
@@ -151,10 +169,19 @@ is reported by name, with the note that the track still plays on a CDJ.
 
 ## 7. Testing
 
-`npm test` — 276 tests on `for-later`, 322 on `main` (counted 2026-12-04, after the on-drive
-backups landed; the earlier figure of 180 had gone stale). No network, no real filesystem.
+`npm test`. On `main`, 569 tests in 52 files — from an actual `npx vitest run` on `b091143`,
+2026-12-05; run it rather than trust this number. `for-later` was last recorded at 276 and was not
+re-run on 2026-12-05. No network, no real drive. **`npm run build` type-checks the test files as
+well (`tsc -b` over `src`)**, and vitest does not: a type error in a test passes `npm test` and
+fails the build.
 
-Two fixtures do the heavy lifting:
+Three kinds of fixture do the heavy lifting:
+
+- **`src/test/fixtures/real/`** (`main`) — an `export.pdb` and `exportExt.pdb` **written by
+  rekordbox itself** (pyrekordbox's MIT test data; six tracks). The only fixture this project did
+  not generate. It exposed the `next_unused_page` bug (`memorystate.md` §1v). **Do not edit it;
+  copy the bytes and damage the copy**, as `src/lib/real-export.test.ts` does. Small, healthy,
+  never damaged — it does not answer the alignment suspects of `memorystate.md` §2.
 
 - **`src/test/fixtures/pdb-fixture.ts`** builds synthetic `.pdb` images. Written
   *independently* of the writer — it packs rows tightly where the writer 4-byte-aligns them
@@ -183,6 +210,14 @@ Two fixtures do the heavy lifting:
 | `audio/aiff.test.ts` · `wav.test.ts` | Bit depths, endianness, signedness, truncation, compressed variants. These are the *only* proof the decoders work — Chrome cannot decode AIFF, so there is nothing to cross-check against. |
 | `audio/formats.test.ts` | The probe's three outcomes, and that an unsupported format names itself |
 | `library-check.test.ts` | Legacy vs OneLibrary detection, per-generation support, playlist comparison |
+| `real-export.test.ts` (`main`) | The real export: parse, assessed healthy (not "85% written"), no damage warning, still caught when cut short or a chain page is blank, page scan equals chain walk, scan recovers it with the header index destroyed |
+| `recovery/assess.test.ts` | Truncated, unwritten, damaged, healthy — with a table list modelled on a real file |
+| `recovery/pdb-salvage.test.ts` (`main`) | 25 cases: damaged, truncated, duplicate (newest `sequence` wins), hostile, 50 MB of noise in bounded time. Synthetic pages only. |
+| `recovery/{from-files,from-backup,xml,xml-cues,engine-cues,engine-blobs,rebuild}.test.ts` (`main`) | Picked-file mapping and renamed duplicates; recovery from a vault snapshot; XML escaping and `POSITION_MARK`/`TEMPO`; Engine blobs built from the published descriptions (they prove agreement with those descriptions, not with a real library); rebuild join, collisions, folder playlists |
+| `anlz/anlz.test.ts` · `tags/*.test.ts` (`main`) | ANLZ sections and merge against synthetic files; tag formats and truncation, built in code (`tags/test-builders.ts`) |
+| `device.test.ts` (`main`) | `picksAreCopied()`: true for a touch device with no picker; false on desktop and on a touch device with the picker |
+| `components/{RecoverFromFilesDialog,RebuildFromDriveDialog}.test.tsx` (`main`) | The dialogs' states, plain-language wording |
+| `usb/onelibrary.test.ts` · `components/backup/BackupsDialog.onelibrary.test.tsx` (`main`) | OneLibrary set capture, verify, restore and rollback; stale `-wal`/`-shm` removal; v1 snapshots still restore. Stand-in bytes — no real WAL. |
 
 ## 8. Browser support
 
@@ -194,6 +229,15 @@ Two fixtures do the heavy lifting:
 | Audition tracks | ✅ | ✅ (`main`) | ✅ after **Add audio** (`main`) |
 | Export / print | ✅ | ✅ | ✅ |
 | Relocate an XML | ✅ (`main`) | ✅ (`main`) | ✅ (`main`) |
+| Recovery: search the drive (`main`) | ✅ | ✅ via the directory input | ❌ — needs the whole drive |
+| Recovery: from picked database files (`main`) | ✅ | ✅ | ✅ — the route made for a phone; not tried on a physical one |
+| Rebuild from the music files (`main`) | ✅ | ✅ | ❌ — needs the whole drive, which iOS copies first |
+| Engine DJ cue points in recovery (`main`) | ✅ | needs `DecompressionStream`; if absent the cues are skipped and a warning says so | same, through a picked `m.db` |
+
+**Why iOS has no whole-drive route.** WebKit's picker copies every chosen file before the page is
+told (webkit.org/b/228683), so a whole stick is every track copied first. `picksAreCopied()`
+(touch device, no `showDirectoryPicker`) reorders what the opening screen offers; it never removes
+a route. A web page cannot read a file in place on iOS; a native app could (`docs/MOBILE-PLAYLISTS.md`).
 
 Write support is gated on `supportsWriteAccess()` — `showDirectoryPicker` plus
 `FileSystemFileHandle.prototype.createWritable` — and, per drive, `canWriteToDirectory(root)`,
