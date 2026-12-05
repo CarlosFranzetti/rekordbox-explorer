@@ -22,12 +22,13 @@ import { assessPdb, assessSqlite, describeSidecar, type Assessment } from './ass
 import { readEngineLibraryWithCues, ENGINE_DB_RELPATH, type EngineLibrary } from './engine';
 import { toRekordboxXml, countEntries } from './xml';
 import { salvagePdb } from './pdb-salvage';
+import { findLibrariesInVaults } from '@/lib/usb/backup';
 import { parseRekordboxDatabaseFromFile } from '@/lib/rekordbox-parser';
 import { decrypt, DEFAULT_KEY } from '@/lib/onelibrary/sqlcipher';
 import { readOneLibraryImage } from '@/lib/onelibrary/reader';
 import type { RekordboxDatabase } from '@/types/rekordbox';
 
-export type SourceKind = 'legacy' | 'onelibrary' | 'engine';
+export type SourceKind = 'legacy' | 'onelibrary' | 'engine' | 'backup';
 
 export interface RecoverySource {
   kind: SourceKind;
@@ -266,6 +267,45 @@ export async function attemptRecovery(root: FileSystemDirectoryHandle): Promise<
     }
   }
 
+  // 4. Backups this app made, in its two folders on the same drive. A verified
+  // copy from last week is a complete library — every playlist, exactly as it
+  // was — and it used to sit unmentioned while recovery reported failure.
+  // Reading them needs no write access, so this works wherever the drive opens.
+  try {
+    const vault = await findLibrariesInVaults(root);
+    // The newest few are enough: older ones only matter if these are damaged
+    // too, and each one is a whole library to parse.
+    for (const snapshot of vault.slice(0, 4)) {
+      const file = await snapshot.getFile('export.pdb');
+      if (!file) continue;
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const when = new Date(snapshot.createdAt);
+      const day = Number.isNaN(when.getTime()) ? snapshot.id : when.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+      const source: RecoverySource = {
+        kind: 'backup',
+        label: `backup made by this app on ${day}`,
+        path: `RBXPLORER_BACKUPS/${snapshot.id}/export.pdb`,
+        bytes: file.size,
+        assessment: assessPdb(bytes),
+        sidecarNotes: [
+          'This copy was checked against its checksum when it was read. It can also be put back on the drive from Backups, which restores it for the players directly.',
+        ],
+      };
+      try {
+        const db = await parseRekordboxDatabaseFromFile(file);
+        if (db.tracks.length === 0) continue; // A backup of an already-broken library helps nobody.
+        source.library = db;
+        source.trackCount = db.tracks.length;
+        source.playlistCount = countPlaylists(db);
+      } catch {
+        continue;
+      }
+      sources.push(source);
+    }
+  } catch {
+    // No vaults, or they cannot be read. Recovery carries on without them.
+  }
+
   // Rank by playlists recovered, then tracks. Playlists are what cannot be
   // rebuilt by re-scanning a folder of audio; tracks can.
   const usable = sources.filter((s) => (s.playlistCount ?? 0) > 0 || (s.trackCount ?? 0) > 0);
@@ -303,6 +343,11 @@ export async function attemptRecovery(root: FileSystemDirectoryHandle): Promise<
     );
     if (entries === 0) {
       advice.push('The playlists recovered are empty, so only the track list is usable.');
+    }
+    if (best.kind === 'backup') {
+      advice.unshift(
+        'Quickest: open Backups and restore this backup. That puts the library back on the drive for the players, with no computer needed. It works in Chrome or Edge on a computer; the current files are saved first.'
+      );
     }
     // Say whether the cue points came too. They are what a DJ asks about first,
     // and silence would be read as "yes".
