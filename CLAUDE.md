@@ -125,7 +125,24 @@ Restore — the library files of the chosen snapshot in `PIONEER/rekordbox/`, fr
 `export.pdb`, `exportExt.pdb`, `exportLibrary.db`, `exportLibrary.db-wal`, `exportLibrary.db-shm`
 (`DATABASE_FILES` in `backup.ts`; a stale live `-wal`/`-shm` is also *removed*, see below). If you add a write anywhere else,
 you must update `App.tsx`, `index.html`, README, PRIVACY, SECURITY and the recovery note, or
-the app is lying to a DJ. Each rule below has a test in `backup.test.ts` / `auto-backup.test.ts`:
+the app is lying to a DJ. Each rule below has a test in `backup.test.ts` / `auto-backup.test.ts` /
+`library-safety.test.ts`:
+
+- **A checksum proves a copy equals its source, not that the source was any good** (a zero-byte
+  file copies perfectly). `library-health.ts` is the one place that judges a library
+  (`judgeLibrary`, `doubtAbout`, `compareForRestore`); every snapshot records its verdict in
+  `backup.json` as `health` (optional, additive; old snapshots get one computed from their files
+  by `snapshotVerdict`). Do not judge a library anywhere else.
+- **The doubt rule applies to EVERY snapshot, whoever asked** — manual, automatic, pre-restore.
+  Doubtful = `export.pdb` or `exportExt.pdb` empty or not `ok` per `assessPdb`, `exportLibrary.db`
+  empty, no `export.pdb` and no OneLibrary, no tracks, or under half the track count of the last
+  *sound* snapshot. OneLibrary is encrypted: "not empty" is all that can be said, and it is never
+  called checked. `createBackup` itself enforces it, so no caller can forget: a doubtful library
+  is still copied (evidence), **nothing is rotated out**, the UI says what looks wrong and that
+  every older backup was kept; at `MAX_BACKUP_LIMIT` a manual/automatic one is refused
+  (`BackupRefusedError`) instead of deleting. The pre-restore snapshot is exempt from the refusal
+  (it must always be made) but never rotates either, and a restore that left a doubtful library
+  on the drive, or replaced one, does not rotate.
 
 - **Every copy is re-read and SHA-256 verified** before it counts; an unverified or partial
   snapshot is removed again. The manifest is a convenience — listing scans directories.
@@ -144,7 +161,11 @@ the app is lying to a DJ. Each rule below has a test in `backup.test.ts` / `auto
   throws; the orchestrator uses it to offer a verified copy when the library will not open.
 - **Restore order:** verify the chosen snapshot, snapshot the current files (cancel if that
   fails), write, read back, and roll back from the pre-restore snapshot if any read-back fails.
-  A damaged backup never overwrites a good library. Only the five allow-listed names can be
+  A damaged backup never overwrites a good library — checksum damage (aborts) **and** an empty or
+  damaged *library* (`RestoreRefusedError` when, for any file the backup writes, its health is
+  below the drive's; checked from the bytes, before the pre-restore snapshot, nothing changed).
+  The only way past is `allowWorse`, which the UI reaches through a separate "Restore it anyway"
+  step that restates the consequence. Healthy over damaged stays one confirm. Only the five allow-listed names can be
   restored; a manifest naming anything else is refused. Format version 2 added OneLibrary;
   version 1 still reads.
 - **`writeFileBytes` aborts, never closes, a failed write** — closing would commit the half
@@ -152,9 +173,8 @@ the app is lying to a DJ. Each rule below has a test in `backup.test.ts` / `auto
 - **Automatic backups (`autoBackup`, default OFF)** run after the library is on screen and can
   only produce a toast. A snapshot is skipped if *any* verified snapshot already equals the live
   hashes (not just the newest: a restored library equals an older one), so the history is never
-  churned. On any doubt (file not `ok` per `assessPdb`, no tracks, under half the last backup's
-  track count) the snapshot is still taken but **nothing is rotated out**, and at the 20-backup
-  ceiling it is skipped instead.
+  churned. On doubt (the rule above) the snapshot is still taken but **nothing is rotated out**,
+  and at the 20-backup ceiling it is skipped instead.
 - A missing folder and an unplugged drive are both `NotFoundError`; `isDriveReachable()` tells
   them apart before the UI says "no backups".
 
