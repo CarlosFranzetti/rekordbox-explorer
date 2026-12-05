@@ -142,6 +142,10 @@ at ${mirrorVaultPath} — it holds the same snapshots.
      The app checks every file's checksum before restoring, it saves
      the drive's current files as a new backup first, and it reads the
      restored files back to check them, so restoring is itself undoable.
+     Each backup in the list says what library it holds: "Library looks
+     complete", "is empty", or "is cut short". Choose one that looks
+     complete. The app will not put an empty or damaged library over a
+     better one unless you press "Restore it anyway".
      A backup made before OneLibrary was included restores the older
      library only, and leaves the OneLibrary on the drive as it is.
 
@@ -191,7 +195,7 @@ files on the drive stay where they are; rekordbox will reuse them.
 
   The drive was unplugged without ejecting and nothing loads
       -> Open the app, pick the whole drive, and restore the newest
-         backup. If there is none, use "Attempt USB recovery". It
+         backup that says "Library looks complete". If there is none, use "Attempt USB recovery". It
          reads every library on the stick - rekordbox, OneLibrary and
          Engine DJ - and builds a rekordbox XML of your playlists from
          whichever one survived. A drive rarely loses all of them at

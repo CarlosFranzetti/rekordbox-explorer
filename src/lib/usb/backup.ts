@@ -55,6 +55,15 @@ import {
   writeTextFile,
 } from './fs';
 import { RECOVERY_NOTE_FILENAME, buildRecoveryNote } from './recovery-note';
+import {
+  compareForRestore,
+  doubtAbout,
+  describeLibrary,
+  judgeLibrary,
+  readRecordedVerdict,
+  type LibraryVerdict,
+  type RestoreComparison,
+} from './library-health';
 
 export const DATABASE_DIR = ['PIONEER', 'rekordbox'];
 
@@ -135,6 +144,14 @@ export interface BackupSet {
   appVersion: string;
   /** 1: export.pdb / exportExt.pdb only. 2: may also hold the OneLibrary set. */
   formatVersion: number;
+  /**
+   * What the library in this snapshot looked like when it was copied: per file,
+   * its size, `assessPdb` health and counts. Optional and additive - snapshots
+   * made before it existed have none, and get a verdict computed from their
+   * files when one is needed (`snapshotVerdict`). Readers that do not know it
+   * ignore it.
+   */
+  health?: LibraryVerdict;
 }
 
 export interface StoredBackup extends BackupSet {
@@ -238,7 +255,11 @@ async function readVaultSets(
         warnings.push(`Snapshot "${entry.name}" has an unreadable manifest.`);
         continue;
       }
-      sets.push({ ...parsed, id: entry.name });
+      const health = readRecordedVerdict((parsed as { health?: unknown }).health);
+      const set: BackupSet = { ...parsed, id: entry.name };
+      if (health) set.health = health;
+      else delete set.health;
+      sets.push(set);
     } catch {
       warnings.push(`Snapshot "${entry.name}" has a corrupt manifest.`);
     }
@@ -377,9 +398,9 @@ export interface CreateBackupOptions {
   stats?: { tracks?: number; playlists?: number };
   limit?: number;
   /**
-   * false: keep every older snapshot, however many there are. Used when there is
-   * any doubt about the library being backed up, because rotation would
-   * otherwise push out the older copies that may be the only good ones.
+   * false: keep every older snapshot, however many there are. Rotation is also
+   * switched off by the library itself looking doubtful (see `doubtAbout`),
+   * whoever asked for the snapshot; this only adds a reason to keep everything.
    */
   prune?: boolean;
 }
@@ -390,6 +411,42 @@ export interface CreateBackupResult {
   verifiedVaults: VaultId[];
   warnings: string[];
   prunedIds: string[];
+  /** What the library that was copied looked like. */
+  verdict: LibraryVerdict;
+  /**
+   * Why nothing was rotated out, as a clause ("export.pdb is empty (0 bytes)"),
+   * or null when the library looked fine. A doubtful copy is still saved; it is
+   * evidence, and the person asked for it.
+   */
+  doubt: string | null;
+  /** How many older snapshots were on the drive, all of which are still there when `doubt` is set. */
+  keptOlder: number;
+}
+
+/**
+ * The newest track count worth comparing a new library against: the newest
+ * snapshot whose library was sound. A damaged snapshot's count says nothing
+ * about how big the library should be.
+ */
+export function baselineTracks(sets: StoredBackup[]): number | undefined {
+  for (const set of sets) {
+    if (set.health) {
+      if (set.health.level !== 2) continue;
+      const tracks = set.health.tracks ?? set.stats?.tracks;
+      if (typeof tracks === 'number') return tracks;
+    } else if (typeof set.stats?.tracks === 'number') {
+      return set.stats.tracks;
+    }
+  }
+  return undefined;
+}
+
+/** Raised instead of making a snapshot that could only be kept by deleting good ones. */
+export class BackupRefusedError extends UsbAccessError {
+  constructor(message: string, readonly doubt: string) {
+    super(message);
+    this.name = 'BackupRefusedError';
+  }
 }
 
 /** Remove a half-written snapshot folder from one vault. Never throws. */
@@ -446,6 +503,30 @@ export async function createBackup(
     throw new UsbAccessError('No rekordbox database found to back up');
   }
 
+  // Is this library worth trusting? Asked of EVERY snapshot, whoever wanted it.
+  const existing = (await listBackups(root)).sets;
+  const verdict = await judgeLibrary(sources, {
+    trackCount: options.stats?.tracks,
+    playlistCount: options.stats?.playlists,
+  });
+  const doubt = doubtAbout(verdict, {
+    trackCount: options.stats?.tracks,
+    baselineTracks: baselineTracks(existing),
+  });
+  // At the ceiling a doubtful library has nowhere to go but on top of the
+  // history, and rotating would delete good copies to make room for it.
+  // (The snapshot taken before a restore is exempt: it must always be made.)
+  if (
+    doubt &&
+    (options.reason === 'manual' || options.reason === 'first-open') &&
+    existing.length >= MAX_BACKUP_LIMIT
+  ) {
+    throw new BackupRefusedError(
+      `No backup was made. ${describeLibrary(verdict, 'drive').headline || doubt}, and the drive already holds ${existing.length} backups, which is the most it keeps. Making another would mean deleting one, and the older ones may be the only good copies. Nothing was changed or deleted. Open the list below, look at which backups are good, and delete one you do not need.`,
+      doubt
+    );
+  }
+
   const createdAt = new Date();
   const id = await uniqueBackupId(root, `${timestampSlug(createdAt)}_${options.reason}`);
 
@@ -455,9 +536,13 @@ export async function createBackup(
     reason: options.reason,
     label: options.label,
     files: sources.map((s) => s.record),
+    // What was on screen when the backup was asked for. Not a fact about the
+    // file: `health` is. Anything that reads these counts must look at `health`
+    // first (`baselineTracks` does, and so does the Backups list).
     stats: options.stats,
     appVersion: APP_VERSION,
     formatVersion: BACKUP_FORMAT_VERSION,
+    health: verdict,
   };
 
   const warnings: string[] = [];
@@ -533,7 +618,7 @@ export async function createBackup(
   const stored: StoredBackup = { ...set, vaults: verifiedVaults };
   let prunedIds: string[] = [];
   try {
-    if (options.prune !== false) {
+    if (options.prune !== false && doubt === null) {
       prunedIds = await pruneBackups(root, options.limit ?? DEFAULT_BACKUP_LIMIT, id);
     }
     await refreshVaultIndexes(root);
@@ -545,7 +630,7 @@ export async function createBackup(
     );
   }
 
-  return { set: stored, verifiedVaults, warnings, prunedIds };
+  return { set: stored, verifiedVaults, warnings, prunedIds, verdict, doubt, keptOlder: existing.length };
 }
 
 /**
@@ -606,6 +691,32 @@ export async function deleteBackup(
   }
 }
 
+/**
+ * A restore that was refused because the backup holds a worse library than the
+ * one on the drive. Nothing was changed. `comparison` carries the words.
+ */
+export class RestoreRefusedError extends UsbAccessError {
+  constructor(
+    message: string,
+    readonly comparison: RestoreComparison
+  ) {
+    super(message);
+    this.name = 'RestoreRefusedError';
+  }
+}
+
+/** The refusal, in the order a DJ needs it: what is in the backup, what is on the drive, why no. */
+export function explainRefusal(comparison: RestoreComparison, backupWhen?: string): string {
+  const which = backupWhen ? `The backup from ${backupWhen}` : 'This backup';
+  return (
+    `Not restored. ${which} holds a library that is not as good as the one on the drive. ` +
+    `In the backup: ${comparison.backupWords.headline}. ` +
+    `On the drive now: ${comparison.liveWords.headline}. ` +
+    `Restoring it would make things worse, so nothing was changed. ` +
+    `If you really want the drive to have the backup's version, use "Restore it anyway".`
+  );
+}
+
 export interface RestoreResult {
   /** Library files written from the snapshot. */
   restored: string[];
@@ -648,7 +759,7 @@ const restoreOrder = (name: string) => (DATABASE_FILES as readonly string[]).ind
 export async function restoreBackup(
   root: FileSystemDirectoryHandle,
   set: StoredBackup,
-  options: { limit?: number; skipSafetySnapshot?: boolean } = {}
+  options: { limit?: number; skipSafetySnapshot?: boolean; allowWorse?: boolean } = {}
 ): Promise<RestoreResult> {
   assertSafeId(set.id);
   const warnings: string[] = [];
@@ -701,6 +812,20 @@ export async function restoreBackup(
     );
   }
   const hadLiveLibrary = [...liveBefore.values()].some((bytes) => bytes !== null);
+
+  // 2a. Is this restore an improvement? A checksum only proves the copy equals
+  // what was backed up - a zero-byte file copies perfectly. Judge the bytes
+  // themselves, against what the drive has now, before anything is made or changed.
+  const backupVerdict = await judgeLibrary(payloads);
+  const liveVerdict = await judgeLibrary(
+    [...liveBefore.entries()]
+      .filter((entry): entry is [string, ArrayBuffer] => entry[1] !== null)
+      .map(([name, bytes]) => ({ name, bytes }))
+  );
+  const comparison = compareForRestore(backupVerdict, liveVerdict);
+  if (comparison.worse && !options.allowWorse) {
+    throw new RestoreRefusedError(explainRefusal(comparison, new Date(set.createdAt).toLocaleString()), comparison);
+  }
   // Only the stale files that really exist will be removed.
   const toRemove = staleCandidates.filter((n) => liveBefore.get(n) !== null);
 
@@ -786,11 +911,16 @@ export async function restoreBackup(
 
   let prunedIds: string[] = [];
   try {
-    prunedIds = await pruneBackups(
-      root,
-      options.limit ?? DEFAULT_BACKUP_LIMIT,
-      safetySnapshotId ? [set.id, safetySnapshotId] : [set.id]
-    );
+    // The same rule as every snapshot: if either the library just put on the
+    // drive or the one it replaced looks doubtful, nothing older is deleted.
+    const doubtful = backupVerdict.level < 2 || liveVerdict.level < 2;
+    if (!doubtful) {
+      prunedIds = await pruneBackups(
+        root,
+        options.limit ?? DEFAULT_BACKUP_LIMIT,
+        safetySnapshotId ? [set.id, safetySnapshotId] : [set.id]
+      );
+    }
     await refreshVaultIndexes(root);
     await writeRecoveryNote(root);
   } catch {
@@ -854,6 +984,71 @@ async function rollbackLive(
   return allGood;
 }
 
+/* --------------------------------------------------------- health verdicts */
+
+/**
+ * What library a snapshot holds. A snapshot made by this version recorded it;
+ * for an older one it is computed now from the snapshot's own verified files.
+ * Returns null when no file of it can be read.
+ */
+export async function snapshotVerdict(
+  root: FileSystemDirectoryHandle,
+  set: StoredBackup,
+  options: { readCounts?: boolean } = {}
+): Promise<LibraryVerdict | null> {
+  if (set.health) return set.health;
+  const inputs: { name: string; bytes: ArrayBuffer }[] = [];
+  for (const record of set.files) {
+    const bytes = await readBackupFile(root, set.id, record.name, record);
+    if (bytes) inputs.push({ name: record.name, bytes });
+  }
+  if (inputs.length === 0) return null;
+  const verdict = await judgeLibrary(inputs, { readCounts: options.readCounts });
+  // A copy that is missing a file is not the library it says it is.
+  if (inputs.length < set.files.length) verdict.level = Math.min(verdict.level, 1) as 0 | 1 | 2;
+  if (verdict.tracks === undefined && set.stats?.tracks !== undefined && verdict.level === 2) {
+    verdict.tracks = set.stats.tracks;
+  }
+  return verdict;
+}
+
+/** The library on the drive right now, judged the same way. Null when there is none. */
+export async function liveLibraryVerdict(
+  root: FileSystemDirectoryHandle,
+  options: { trackCount?: number; playlistCount?: number } = {}
+): Promise<LibraryVerdict | null> {
+  const dir = await getDirectory(root, DATABASE_DIR);
+  if (!dir) return null;
+  const inputs: { name: string; bytes: ArrayBuffer }[] = [];
+  for (const name of DATABASE_FILES) {
+    const bytes = await readFileBytes(dir, name);
+    if (bytes) inputs.push({ name, bytes });
+  }
+  if (inputs.length === 0) return null;
+  return judgeLibrary(inputs, options);
+}
+
+/**
+ * What a restore of `set` would do, for the confirm step. Reads only. Null
+ * when the backup itself cannot be read (the restore will say why).
+ */
+export async function previewRestore(
+  root: FileSystemDirectoryHandle,
+  set: StoredBackup
+): Promise<RestoreComparison | null> {
+  const backup = await snapshotVerdict(root, set);
+  if (!backup) return null;
+  const dir = await getDirectory(root, DATABASE_DIR);
+  const live: { name: string; bytes: ArrayBuffer }[] = [];
+  if (dir) {
+    for (const record of set.files) {
+      const bytes = await readFileBytes(dir, record.name);
+      if (bytes) live.push({ name: record.name, bytes });
+    }
+  }
+  return compareForRestore(backup, await judgeLibrary(live));
+}
+
 /* ------------------------------------------------------ finding libraries */
 
 export interface VaultLibrary {
@@ -864,6 +1059,13 @@ export interface VaultLibrary {
   playlistCount?: number;
   /** Library file names this snapshot holds, e.g. `export.pdb`, `exportLibrary.db`. */
   files: string[];
+  /**
+   * What the library in this snapshot looked like: recorded when it was made,
+   * or computed from its files (without parsing them, so the track count may be
+   * absent). `level` 0 is empty, 1 doubtful, 2 sound. Lets recovery skip an
+   * empty library without opening it.
+   */
+  health: LibraryVerdict;
   /** The copy of one file from whichever vault verifies; null if it is not in this snapshot. */
   getFile(name: string): Promise<File | null>;
 }
@@ -895,6 +1097,7 @@ export async function findLibrariesInVaults(
   const found: VaultLibrary[] = [];
   for (const set of sets) {
     const homes = new Map<string, string[]>(); // file name -> folder path of the verified copy
+    const contents: { name: string; bytes: ArrayBuffer }[] = [];
     try {
       for (const record of set.files) {
         for (const vault of VAULTS) {
@@ -907,6 +1110,7 @@ export async function findLibrariesInVaults(
             (await sha256Hex(bytes)) === record.sha256
           ) {
             homes.set(record.name, [...vault.path, set.id]);
+            contents.push({ name: record.name, bytes });
             break;
           }
         }
@@ -916,6 +1120,8 @@ export async function findLibrariesInVaults(
     }
     if (homes.size !== set.files.length) continue; // some file verifies nowhere
 
+    const health = set.health ?? (await judgeLibrary(contents, { readCounts: false }));
+
     found.push({
       id: set.id,
       createdAt: set.createdAt,
@@ -923,6 +1129,7 @@ export async function findLibrariesInVaults(
       trackCount: set.stats?.tracks,
       playlistCount: set.stats?.playlists,
       files: set.files.map((f) => f.name),
+      health,
       async getFile(name: string) {
         const path = homes.get(name);
         if (!path) return null;
