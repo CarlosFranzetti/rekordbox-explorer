@@ -71,8 +71,8 @@ export function FileBrowser({ entries, path, onNavigate, onNavigateUp, onPlay, n
       case 'ArrowUp': return move(index - 1);
       case 'Home': return move(0);
       case 'End': return move(entries.length - 1);
+      // Enter only: Space is the app-wide play/pause.
       case 'Enter':
-      case ' ':
         e.preventDefault();
         open(entries[index], true);
     }

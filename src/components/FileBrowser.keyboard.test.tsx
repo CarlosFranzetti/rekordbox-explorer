@@ -75,7 +75,7 @@ describe('FileBrowser double-click', () => {
 });
 
 describe('FileBrowser keyboard', () => {
-  it('Enter enters a folder and plays an audio file; Space does the same', () => {
+  it('Enter enters a folder and plays an audio file; Space is left alone', () => {
     const onPlay = vi.fn();
     const onNavigate = vi.fn();
     const { container } = render(
@@ -92,9 +92,9 @@ describe('FileBrowser keyboard', () => {
     press(rowNamed(container, 'a.mp3'), 'Enter');
     expect(onPlay).toHaveBeenCalledWith('a.mp3');
     press(rowNamed(container, 'a.mp3'), ' ');
-    expect(onPlay).toHaveBeenCalledTimes(2);
+    expect(onPlay).toHaveBeenCalledTimes(1);
     press(rowNamed(container, 'cover.jpg'), 'Enter');
-    expect(onPlay).toHaveBeenCalledTimes(2);
+    expect(onPlay).toHaveBeenCalledTimes(1);
   });
 
   it('has one tab stop and arrows move between rows', () => {

@@ -64,7 +64,7 @@ describe('TrackTable keyboard', () => {
     expect(onPlay).toHaveBeenCalledWith(tracks[3]);
   });
 
-  it('plays on Space and does not scroll the page', () => {
+  it('leaves Space to the app-wide play/pause, and marks rows for "go to current track"', () => {
     const onPlay = vi.fn();
     const { container } = render(<TrackTable {...base} tracks={many(10)} onSort={vi.fn()} onPlay={onPlay} />);
     act(() => rows(container)[2].focus());
@@ -72,8 +72,9 @@ describe('TrackTable keyboard', () => {
     act(() => {
       focused().dispatchEvent(event);
     });
-    expect(event.defaultPrevented).toBe(true);
-    expect(onPlay).toHaveBeenCalledTimes(1);
+    expect(event.defaultPrevented).toBe(false);
+    expect(onPlay).not.toHaveBeenCalled();
+    expect(rows(container).every((r) => r.hasAttribute('data-track-row'))).toBe(true);
   });
 
   it('keeps the roving stop on the last focused row', () => {

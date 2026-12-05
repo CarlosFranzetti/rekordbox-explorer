@@ -272,8 +272,9 @@ export const TrackTable = memo(function TrackTable({ tracks, sortColumn, sortDir
         case 'PageUp': target = Math.max(0, index - page); break;
         case 'Home': target = 0; break;
         case 'End': target = count - 1; break;
+        // Enter only: Space is the app-wide play/pause, and the arrows left and
+        // right seek. Handled keys are preventDefault'd, never stopPropagation'd.
         case 'Enter':
-        case ' ':
           e.preventDefault();
           if (onPlay && tracks[index]) onPlay(tracks[index]);
           return;
@@ -499,6 +500,7 @@ export const TrackTable = memo(function TrackTable({ tracks, sortColumn, sortDir
             <TableRow
               key={track.id || first + offset}
               data-row
+              data-track-row
               data-index={first + offset}
               tabIndex={first + offset === tabStop ? 0 : -1}
               aria-rowindex={first + offset + 2}
