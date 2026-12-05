@@ -9,6 +9,7 @@ import { isDirectoryInputSupported } from '@/lib/virtual-fs';
 import { AUDIO_ACCEPT } from '@/lib/audio/loose';
 import { picksAreCopied } from '@/lib/device';
 import { RelocateXmlDialog } from '@/components/RelocateXmlDialog';
+import { RecoverFromFilesDialog } from '@/components/RecoverFromFilesDialog';
 import { BackupsDialog } from '@/components/backup/BackupsDialog';
 
 interface LandingScreenProps {
@@ -466,6 +467,7 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
           </p>
 
           {(status.type === 'idle' || status.type === 'error' || status.type === 'invalid') && <RelocateXmlDialog />}
+          {(status.type === 'idle' || status.type === 'error' || status.type === 'invalid') && <RecoverFromFilesDialog />}
 
           {/* A library that will not open is exactly when a backup on the drive matters. */}
           {rootHandle && (status.type === 'error' || status.type === 'partial') && (
