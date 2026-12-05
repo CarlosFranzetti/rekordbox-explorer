@@ -28,6 +28,9 @@ const Index = () => {
     folderInputRef,
     handleFolderInput,
     browseFolder,
+    browseWholeFolder,
+    picking,
+    stopWaiting,
     browseCurrentFolder,
     browseFilesInputRef,
     handleBrowseFilesInput,
@@ -85,6 +88,9 @@ const Index = () => {
       folderInputRef={folderInputRef}
       onFolderInput={handleFolderInput}
       onBrowseFolder={browseFolder}
+      onBrowseWholeFolder={browseWholeFolder}
+      picking={picking}
+      onStopWaiting={stopWaiting}
       browseFilesInputRef={browseFilesInputRef}
       onBrowseFilesInput={handleBrowseFilesInput}
       onBrowseCurrentFolder={rootHandle ? browseCurrentFolder : undefined}

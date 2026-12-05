@@ -13,6 +13,8 @@ import { checkDrive, describeCompatibility, comparePlaylists } from '@/lib/libra
 import { readOneLibraryFromDrive } from '@/lib/onelibrary/load';
 import { createVirtualRoot, isDirectoryInputSupported, looksLikeDirectoryPick } from '@/lib/virtual-fs';
 import { addLooseFiles, type LooseAudio } from '@/lib/audio/loose';
+import { picksAreCopied } from '@/lib/device';
+import { describeLibraryDamage } from '@/lib/library-damage';
 import { getSettings } from '@/hooks/useSettings';
 import { canWriteToDirectory, supportsWriteAccess } from '@/lib/usb/fs';
 import { runAutoBackup } from '@/lib/usb/auto-backup';
@@ -185,6 +187,34 @@ export function useRekordbox() {
             }
           }
 
+          // A damaged file parses without complaint and comes back empty or
+          // short. Say so, instead of announcing a successful load of nothing.
+          const damage = await describeLibraryDamage(await result.handle.getFile(), mergedDb.tracks.length).catch(() => null);
+          if (damage?.empty) {
+            // The newer library on the same stick may be intact. Show that
+            // rather than a dead end.
+            if (check.oneLibrary) {
+              try {
+                const oneDb = await readOneLibraryFromDrive(handle, check.oneLibrary.path);
+                if (oneDb && oneDb.tracks.length > 0) {
+                  setStatus({ type: 'valid', database: oneDb, libraries: { hasLegacy: true, hasPlus: true }, drive });
+                  toast({
+                    title: 'Showing the newer library on this drive',
+                    description:
+                      'export.pdb is damaged and no tracks could be read from it, so this is OneLibrary from the same drive. Older players read only export.pdb and will not see this stick until it is re-exported.',
+                    variant: 'destructive',
+                  });
+                  return;
+                }
+              } catch {
+                // Fall through to the plain statement of what is wrong.
+              }
+            }
+            setStatus({ type: 'error', message: damage.message });
+            toast({ title: 'This library is damaged', description: 'No tracks could be read from it. Your music files are not affected.', variant: 'destructive' });
+            return;
+          }
+
           setStatus({
             type: 'valid',
             database: mergedDb,
@@ -195,12 +225,15 @@ export function useRekordbox() {
             drive,
           });
 
-          // Show success toast
-          toast({
-            title: 'Database Loaded',
-            description: `Successfully loaded ${mergedDb.tracks.length} tracks from Rekordbox database.`,
-            variant: 'default',
-          });
+          if (damage) {
+            toast({ title: 'This library is incomplete', description: damage.message, variant: 'destructive' });
+          } else {
+            toast({
+              title: 'Library loaded',
+              description: `${mergedDb.tracks.length} tracks.`,
+              variant: 'default',
+            });
+          }
 
           // After the library is showing, never before.
           void autoBackupAfterLoad(handle, mergedDb);
@@ -295,6 +328,13 @@ export function useRekordbox() {
   // this and the library route, so a flag records which was asked for — set by
   // both callers, because a cancelled pick fires no event to clear it.
   const browseOnlyRef = useRef(false);
+
+  // What the person has been asked to pick and has not yet handed over. Between
+  // the tap and the browser's answer the page hears nothing at all — and on a
+  // phone that gap is where every chosen file is copied, which can be minutes.
+  // Showing what is being waited for turns "it hung" into something readable.
+  const [picking, setPicking] = useState<null | 'library' | 'folder' | 'tracks'>(null);
+  const stopWaiting = useCallback(() => setPicking(null), []);
   const browseFilesInputRef = useRef<HTMLInputElement>(null);
 
   const openFilesOnly = useCallback(async (handle: FileSystemDirectoryHandle) => {
@@ -332,18 +372,30 @@ export function useRekordbox() {
       }
       return;
     }
-    if (isDirectoryInputSupported() && folderInputRef.current) {
+    // A phone copies everything it is handed, so there the unit is a few
+    // tracks, not a folder. A whole folder is still on offer, by name.
+    if (isDirectoryInputSupported() && folderInputRef.current && !picksAreCopied()) {
       browseOnlyRef.current = true;
+      setPicking('folder');
       folderInputRef.current.click();
       return;
     }
-    // No way to pick a folder at all (older iPhones): pick the tracks instead.
+    setPicking('tracks');
     browseFilesInputRef.current?.click();
   }, [openFilesOnly, failToOpen]);
+
+  /** The deliberate version: a whole folder, even where that is slow. */
+  const browseWholeFolder = useCallback(() => {
+    if (!folderInputRef.current) return;
+    browseOnlyRef.current = true;
+    setPicking('folder');
+    folderInputRef.current.click();
+  }, []);
 
   const handleBrowseFilesInput = useCallback(async (event: React.ChangeEvent<HTMLInputElement>) => {
     const picked = Array.from(event.target.files ?? []);
     event.target.value = '';
+    setPicking(null);
     if (picked.length === 0) return;
     try {
       // Loose files simply become the contents of the root.
@@ -375,6 +427,7 @@ export function useRekordbox() {
     // Firefox and desktop Safari have no directory picker, but they do have
     // directory inputs, which is enough to read a whole stick.
     if (isDirectoryInputSupported() && folderInputRef.current) {
+      setPicking('folder');
       folderInputRef.current.click();
       return;
     }
@@ -474,6 +527,15 @@ export function useRekordbox() {
         }
       }
 
+      // A damaged file parses without complaint and comes back empty or short.
+      // Say so, instead of announcing a successful load of nothing.
+      const damage = await describeLibraryDamage(primaryFile, mergedDb.tracks.length);
+      if (damage?.empty) {
+        setStatus({ type: 'error', message: damage.message });
+        toast({ title: 'This library is damaged', description: 'No tracks could be read from it. Your music files are not affected.', variant: 'destructive' });
+        return;
+      }
+
       // Anything else picked alongside the database is taken to be audio, so
       // "select everything in the folder" on a phone gives a working player.
       const others = fileArray.filter((f) => f !== exportFile && f !== exportExtFile && f !== primaryFile);
@@ -485,11 +547,15 @@ export function useRekordbox() {
         libraries: { hasLegacy: true, hasPlus: false } 
       });
 
-      toast({
-        title: 'Database Loaded',
-        description: `Successfully loaded ${mergedDb.tracks.length} tracks from Rekordbox database.`,
-        variant: 'default',
-      });
+      if (damage) {
+        toast({ title: 'This library is incomplete', description: damage.message, variant: 'destructive' });
+      } else {
+        toast({
+          title: 'Library loaded',
+          description: `${mergedDb.tracks.length} tracks.`,
+          variant: 'default',
+        });
+      }
     } catch (parseError) {
       console.error('Parse error:', parseError);
       const errorMessage = parseError instanceof Error ? parseError.message : 'Unknown error';
@@ -511,12 +577,14 @@ export function useRekordbox() {
     // Copy before clearing: resetting the input empties the live FileList.
     const picked = Array.from(event.target.files ?? []);
     event.target.value = '';
+    setPicking(null);
     await loadFromFiles(picked);
   }, [loadFromFiles]);
 
   const handleFolderInput = useCallback(async (event: React.ChangeEvent<HTMLInputElement>) => {
     const picked = Array.from(event.target.files ?? []);
     event.target.value = '';
+    setPicking(null);
     if (picked.length === 0) return;
     if (browseOnlyRef.current) {
       browseOnlyRef.current = false;
@@ -539,6 +607,7 @@ export function useRekordbox() {
   }, [loadFromFiles, openFolder, openFilesOnly, failToOpen]);
 
   const triggerFileInput = useCallback(() => {
+    setPicking('library');
     fileInputRef.current?.click();
   }, []);
 
@@ -648,6 +717,7 @@ export function useRekordbox() {
     setSelectedPlaylist(null);
     setSearchQuery('');
     setLooseAudio(new Map());
+    setPicking(null);
   }, []);
 
   const getFilteredTracks = useCallback((): Track[] => {
@@ -750,6 +820,9 @@ export function useRekordbox() {
     folderInputRef,
     handleFolderInput,
     browseFolder,
+    browseWholeFolder,
+    picking,
+    stopWaiting,
     browseCurrentFolder,
     browseFilesInputRef,
     handleBrowseFilesInput,

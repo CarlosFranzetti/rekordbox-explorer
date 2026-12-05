@@ -3,6 +3,7 @@ import { decodePcmChunk, probePcmBlob, readRange, type PcmLayout } from '@/lib/a
 import { formatFor, unsupportedMessage } from '@/lib/audio/formats';
 import { AudioFileAccessError, fileAtPath } from '@/lib/audio/file';
 import { findLoose, type LooseAudio } from '@/lib/audio/loose';
+import { picksAreCopied } from '@/lib/device';
 import type { Track } from '@/types/rekordbox';
 
 /**
@@ -435,7 +436,10 @@ export function useAudition(
           setNeedsAudio(true);
           setError(
             `Only the library is open, not the music. Add ${next.filePath.split('/').pop() || 'this track'} ` +
-              'from your drive, or connect the music folder once to play all its tracks.'
+              // A phone is never offered the whole folder: it would copy every track first.
+              (picksAreCopied()
+                ? 'from your drive to hear it.'
+                : 'from your drive, or connect the music folder once to play all its tracks.')
           );
           setLoading(false);
           setPlaying(false);

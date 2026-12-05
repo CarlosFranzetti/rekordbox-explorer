@@ -6,6 +6,7 @@ import { PlayerBar } from './PlayerBar';
 import { useAudition } from '@/hooks/useAudition';
 import { FileBrowser } from './FileBrowser';
 import { tracksFromFolder } from '@/lib/audio/folder-tracks';
+import { picksAreCopied } from '@/lib/device';
 import { SearchBar } from './SearchBar';
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable';
 import { Button } from '@/components/ui/button';
@@ -124,7 +125,10 @@ export function LibraryView({
     looseAudio
   );
   const musicFolderInputRef = useRef<HTMLInputElement>(null);
-  const canConnectFolder = 'showDirectoryPicker' in window || isDirectoryInputSupported();
+  // Not on a phone: connecting "the USB folder" there means the phone copies
+  // every track on the stick before anything plays. Tracks are added one by
+  // one or a few at a time instead, through Add audio in the player.
+  const canConnectFolder = !picksAreCopied() && ('showDirectoryPicker' in window || isDirectoryInputSupported());
   const connectMusicFolder = async () => {
     if (!('showDirectoryPicker' in window)) {
       musicFolderInputRef.current?.click();

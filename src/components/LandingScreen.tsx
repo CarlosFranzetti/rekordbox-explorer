@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { FolderOpen, HardDrive, Usb, AlertCircle, Loader2, FileUp, CheckCircle, XCircle, Info } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -6,6 +7,7 @@ import { isFileSystemAccessSupported } from '@/hooks/useRekordbox';
 import { DonateSection } from '@/components/DonateSection';
 import { isDirectoryInputSupported } from '@/lib/virtual-fs';
 import { AUDIO_ACCEPT } from '@/lib/audio/loose';
+import { picksAreCopied } from '@/lib/device';
 import { RelocateXmlDialog } from '@/components/RelocateXmlDialog';
 import { BackupsDialog } from '@/components/backup/BackupsDialog';
 
@@ -23,6 +25,11 @@ interface LandingScreenProps {
   onBrowseFolder?: () => void;
   /** Browse the folder that was just found not to hold a library. */
   onBrowseCurrentFolder?: () => void;
+  /** A whole folder on purpose, where that is slow (a phone). */
+  onBrowseWholeFolder?: () => void;
+  /** What has been asked for and not yet handed over by the browser. */
+  picking?: null | 'library' | 'folder' | 'tracks';
+  onStopWaiting?: () => void;
   browseFilesInputRef?: React.RefObject<HTMLInputElement>;
   onBrowseFilesInput?: (event: React.ChangeEvent<HTMLInputElement>) => void;
   /** The drive that was just opened, if any - kept so a broken library can be restored. */
@@ -120,10 +127,27 @@ export function CompatibilityInfo({ drive }: { drive: DriveReport }) {
   );
 }
 
-export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onSelectFile, fileInputRef, onFileInput, folderInputRef, onFolderInput, onBrowseFolder, onBrowseCurrentFolder, browseFilesInputRef, onBrowseFilesInput, rootHandle, onReloadLibrary }: LandingScreenProps) {
+export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onSelectFile, fileInputRef, onFileInput, folderInputRef, onFolderInput, onBrowseFolder, onBrowseCurrentFolder, browseFilesInputRef, onBrowseFilesInput, rootHandle, onReloadLibrary, onBrowseWholeFolder, picking, onStopWaiting }: LandingScreenProps) {
   const supportsFileSystemAccess = isFileSystemAccessSupported();
   // Firefox and desktop Safari: no directory picker, but a directory input.
-  const supportsFolderInput = !supportsFileSystemAccess && isDirectoryInputSupported() && !!folderInputRef;
+  const canPickFolder = !supportsFileSystemAccess && isDirectoryInputSupported() && !!folderInputRef;
+  // A phone copies every picked file before the page may read it, so there
+  // the whole drive is never the first thing offered. See lib/device.ts.
+  const phone = picksAreCopied();
+  const supportsFolderInput = canPickFolder && !phone;
+  const waiting = status.type === 'idle' && !!picking;
+
+  // The browser says nothing between the tap and its answer. `cancel` is the
+  // only word it sends when the picker is dismissed, and React does not wire
+  // it up on inputs, so it is listened for directly.
+  useEffect(() => {
+    if (!onStopWaiting) return;
+    const inputs = [fileInputRef?.current, folderInputRef?.current, browseFilesInputRef?.current].filter(
+      (el): el is HTMLInputElement => !!el
+    );
+    inputs.forEach((el) => el.addEventListener('cancel', onStopWaiting));
+    return () => inputs.forEach((el) => el.removeEventListener('cancel', onStopWaiting));
+  }, [fileInputRef, folderInputRef, browseFilesInputRef, onStopWaiting]);
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background p-4">
@@ -177,7 +201,91 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
         </CardHeader>
         
         <CardContent className="space-y-4">
-          {status.type === 'idle' && (supportsFileSystemAccess || supportsFolderInput) && (
+          {waiting && (
+            <div role="status" className="space-y-3 rounded-lg border border-primary/40 bg-primary/10 p-4">
+              <div className="flex items-center gap-3">
+                <Loader2 className="h-5 w-5 shrink-0 animate-spin text-primary" />
+                <p className="font-medium text-foreground">
+                  {picking === 'library' && 'Waiting for the library file'}
+                  {picking === 'tracks' && 'Waiting for your tracks'}
+                  {picking === 'folder' && 'Waiting for the folder'}
+                </p>
+              </div>
+              {phone ? (
+                <p className="text-sm text-muted-foreground">
+                  Your phone copies each file you choose before this page is allowed to read it.
+                  {picking === 'folder'
+                    ? ' A whole USB drive is every track on it, so this can take many minutes and may never finish. Nothing is wrong with your drive, and nothing on it is being changed.'
+                    : picking === 'tracks'
+                      ? ' A track is often 50 to 100 MB, so allow a few seconds for each one. Nothing on your drive is being changed.'
+                      : ' The library file is small, so this should take a moment.'}
+                </p>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  Choose it in the window your browser opened. A large drive can take a little while
+                  to list. Nothing on your drive is being changed.
+                </p>
+              )}
+              {picking === 'folder' && phone && (
+                <p className="text-sm text-foreground">
+                  Quicker: stop, then open the library file on its own, or pick a few tracks.
+                </p>
+              )}
+              <Button variant="outline" className="w-full" onClick={onStopWaiting}>
+                Stop waiting and choose something else
+              </Button>
+            </div>
+          )}
+
+          {!waiting && status.type === 'idle' && phone && onSelectFile && (
+            <div className="space-y-3">
+              <Button
+                onClick={onSelectFile}
+                className="w-full gap-2 bg-primary text-primary-foreground hover:bg-primary/90"
+                size="lg"
+              >
+                <FileUp className="h-5 w-5" />
+                Open my library
+              </Button>
+              <p className="text-sm text-muted-foreground">
+                On your USB choose{' '}
+                <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">PIONEER</code>, then{' '}
+                <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">rekordbox</code>, then{' '}
+                <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">export.pdb</code>. It is
+                small and opens at once. To listen, tap a track and add its file.
+              </p>
+              {onBrowseFolder && (
+                <>
+                  <Button onClick={onBrowseFolder} variant="outline" className="w-full gap-2">
+                    <FolderOpen className="h-4 w-4" />
+                    Play some tracks
+                  </Button>
+                  <p className="text-sm text-muted-foreground">
+                    No rekordbox needed. Pick a few tracks from anywhere and listen.
+                  </p>
+                </>
+              )}
+              {canPickFolder && (
+                <p className="text-xs text-muted-foreground">
+                  A phone copies every file it is given, so a whole drive is slow here and can stall.{' '}
+                  <button type="button" onClick={onSelectFolder} className="text-primary underline-offset-2 hover:underline">
+                    Open the whole USB anyway
+                  </button>
+                  {onBrowseWholeFolder && (
+                    <>
+                      {' '}or{' '}
+                      <button type="button" onClick={onBrowseWholeFolder} className="text-primary underline-offset-2 hover:underline">
+                        play a whole folder
+                      </button>
+                    </>
+                  )}
+                  .
+                </p>
+              )}
+            </div>
+          )}
+
+          {!waiting && status.type === 'idle' && !phone && (supportsFileSystemAccess || supportsFolderInput) && (
             <p className="text-sm text-muted-foreground">
               Choose your USB drive once. We automatically open
               {' '}<code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">PIONEER/rekordbox/export.pdb</code>
@@ -185,7 +293,7 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
             </p>
           )}
 
-          {status.type === 'idle' && supportsFileSystemAccess && (
+          {!waiting && status.type === 'idle' && supportsFileSystemAccess && (
             <Button 
               onClick={onSelectFolder} 
               className="w-full gap-2 bg-primary text-primary-foreground hover:bg-primary/90"
@@ -196,7 +304,7 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
             </Button>
           )}
 
-          {status.type === 'idle' && supportsFolderInput && (
+          {!waiting && status.type === 'idle' && supportsFolderInput && (
             <div className="space-y-3">
               <Button
                 onClick={onSelectFolder}
@@ -222,7 +330,7 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
             </div>
           )}
 
-          {status.type === 'idle' && !supportsFileSystemAccess && !supportsFolderInput && onSelectFile && (
+          {!waiting && status.type === 'idle' && !phone && !supportsFileSystemAccess && !supportsFolderInput && onSelectFile && (
             <div className="space-y-3">
               <div className="flex items-start gap-3 rounded-lg border border-warning/30 bg-warning/10 p-3">
                 <AlertCircle className="mt-0.5 h-5 w-5 flex-shrink-0 text-warning" />
@@ -242,7 +350,7 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
             </div>
           )}
 
-          {status.type === 'idle' && onBrowseFolder && (
+          {!waiting && status.type === 'idle' && !phone && onBrowseFolder && (
             <div className="space-y-1">
               <Button onClick={onBrowseFolder} variant="outline" className="w-full gap-2">
                 <FolderOpen className="h-4 w-4" />
