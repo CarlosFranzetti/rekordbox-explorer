@@ -536,9 +536,10 @@ export async function createBackup(
     reason: options.reason,
     label: options.label,
     files: sources.map((s) => s.record),
-    // A count read off the screen is only a fact about a library that is sound;
-    // beside a damaged file it would be a claim the snapshot cannot back up.
-    stats: verdict.level === 2 ? options.stats : undefined,
+    // What was on screen when the backup was asked for. Not a fact about the
+    // file: `health` is. Anything that reads these counts must look at `health`
+    // first (`baselineTracks` does, and so does the Backups list).
+    stats: options.stats,
     appVersion: APP_VERSION,
     formatVersion: BACKUP_FORMAT_VERSION,
     health: verdict,

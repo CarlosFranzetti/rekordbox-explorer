@@ -37,16 +37,26 @@ import {
   ONELIBRARY_SHM,
   ONELIBRARY_WAL,
   PRIMARY_VAULT_PATH,
+  RestoreRefusedError,
   createBackup,
   deleteBackup,
   listBackups,
+  previewRestore,
   readBackupFile,
   restoreBackup,
   snapshotContents,
+  snapshotVerdict,
   verifyBackup,
   type BackupHealth,
+  type CreateBackupResult,
   type StoredBackup,
 } from '@/lib/usb/backup';
+import {
+  describeLibrary,
+  type LibraryVerdict,
+  type LibraryWords,
+  type RestoreComparison,
+} from '@/lib/usb/library-health';
 import { RECOVERY_NOTE_FILENAME } from '@/lib/usb/recovery-note';
 
 const PRIMARY = PRIMARY_VAULT_PATH.join('/');
@@ -54,6 +64,65 @@ const MIRROR = MIRROR_VAULT_PATH.join('/');
 
 type Check = { state: 'ok' | 'degraded' | 'bad'; detail?: string };
 type Notice = { tone: 'ok' | 'error'; text: string };
+
+/**
+ * Where a restore has got to. `confirm` is the ordinary one-step confirmation.
+ * `refused` and `anyway` exist only when the backup's library is worse than the
+ * one on the drive: first the refusal, then - only if the person insists - a
+ * second step that says the consequence again.
+ */
+type RestorePlan = {
+  set: StoredBackup;
+  stage: 'confirm' | 'refused' | 'anyway';
+  comparison: RestoreComparison | null;
+};
+
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** What looks wrong with the library a backup was just made from, in words. */
+function whatLooksWrong(result: CreateBackupResult): string {
+  const words = describeLibrary(result.verdict, 'drive');
+  if (words.problems.length > 0) return words.headline;
+  return sentence(result.doubt ?? 'Something about it looks wrong');
+}
+
+/** A backup's library, in words, and whether to mark the row. */
+function RowHealth({ verdict }: { verdict: LibraryVerdict | null | undefined }) {
+  if (verdict === undefined) {
+    return (
+      <p className="mt-1 text-xs text-muted-foreground" data-testid="row-library">
+        Checking what is inside…
+      </p>
+    );
+  }
+  if (verdict === null) {
+    return (
+      <p className="mt-1 text-xs text-muted-foreground" data-testid="row-library">
+        What is inside this backup could not be read.
+      </p>
+    );
+  }
+  const words: LibraryWords = describeLibrary(verdict, 'backup');
+  const bad = verdict.level < 2;
+  return (
+    <div data-testid="row-library" data-level={verdict.level}>
+      <p
+        className={cn(
+          'mt-1 flex items-start gap-1.5 text-sm',
+          bad ? 'font-medium text-destructive' : 'text-foreground'
+        )}
+      >
+        {bad ? (
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+        ) : (
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-green-500" />
+        )}
+        <span>{words.headline}</span>
+      </p>
+      {words.caveat && <p className="pl-5 text-xs text-muted-foreground">{words.caveat}</p>}
+    </div>
+  );
+}
 
 interface BackupsDialogProps {
   root: FileSystemDirectoryHandle | null;
@@ -128,7 +197,8 @@ export function BackupsDialog({
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [checks, setChecks] = useState<Record<string, Check>>({});
-  const [confirmRestore, setConfirmRestore] = useState<StoredBackup | null>(null);
+  const [plan, setPlan] = useState<RestorePlan | null>(null);
+  const [verdicts, setVerdicts] = useState<Record<string, LibraryVerdict | null>>({});
   const [confirmDelete, setConfirmDelete] = useState<StoredBackup | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const { toast } = useToast();
@@ -158,6 +228,29 @@ export function BackupsDialog({
   useEffect(() => {
     if (open) void refresh();
   }, [open, refresh]);
+
+  // What each backup holds. Recorded ones are instant; older ones are read from
+  // their own files, one at a time, and shown as they arrive.
+  useEffect(() => {
+    if (!root || !health) return;
+    let cancelled = false;
+    void (async () => {
+      for (const set of health.sets) {
+        if (cancelled) return;
+        let verdict: LibraryVerdict | null;
+        try {
+          verdict = await snapshotVerdict(root, set);
+        } catch {
+          verdict = null;
+        }
+        if (cancelled) return;
+        setVerdicts((prev) => ({ ...prev, [set.id]: verdict }));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [root, health]);
 
   useEffect(() => {
     if (!open) return;
@@ -203,11 +296,27 @@ export function BackupsDialog({
         limit: backupLimit,
         stats: { tracks: trackCount, playlists: playlistCount },
       });
-      const text =
+      const copies =
         result.verifiedVaults.length === 2
-          ? 'Backup saved. Two copies were written to the drive and read back to prove they match.'
-          : `Backup saved, but only one copy could be verified. ${result.warnings.join(' ')}`;
-      setNotice({ tone: result.verifiedVaults.length === 2 ? 'ok' : 'error', text });
+          ? 'Two copies were written to the drive and read back to prove they match.'
+          : `Only one copy could be verified. ${result.warnings.join(' ')}`;
+      if (result.doubt) {
+        // Saved, because a copy of a damaged file can still be evidence and
+        // it was asked for - but never at the cost of a good one.
+        const kept =
+          result.keptOlder === 0
+            ? 'There were no older backups.'
+            : `All ${result.keptOlder} older ${result.keptOlder === 1 ? 'backup was' : 'backups were'} kept, and nothing was deleted.`;
+        setNotice({
+          tone: 'error',
+          text: `Backup saved, but it may not be usable. The library on the drive looks wrong: ${whatLooksWrong(result)}. ${kept} Before you rely on this drive, look through the backups below for one that says "Library looks complete". ${copies}`,
+        });
+      } else {
+        setNotice({
+          tone: result.verifiedVaults.length === 2 ? 'ok' : 'error',
+          text: `Backup saved. ${copies}`,
+        });
+      }
       await refresh();
     });
 
@@ -234,11 +343,35 @@ export function BackupsDialog({
       for (const set of sets) await verifyOne(set);
     });
 
-  const restore = (set: StoredBackup) =>
+  /** The Restore button: look before asking. A worse library gets a refusal, not a confirm. */
+  const startRestore = (set: StoredBackup) =>
+    run(`preview:${set.id}`, async () => {
+      setNotice(null);
+      setConfirmDelete(null);
+      let comparison: RestoreComparison | null = null;
+      try {
+        comparison = root ? await previewRestore(root, set) : null;
+      } catch {
+        // Could not look. The restore itself checks again and will refuse if it must.
+      }
+      setPlan({ set, comparison, stage: comparison?.worse ? 'refused' : 'confirm' });
+    });
+
+  const restore = (set: StoredBackup, allowWorse = false) =>
     run(`restore:${set.id}`, async () => {
-      setConfirmRestore(null);
+      setPlan(null);
       if (!root || !(await allowedToWrite())) return;
-      const result = await restoreBackup(root, set, { limit: backupLimit });
+      let result;
+      try {
+        result = await restoreBackup(root, set, { limit: backupLimit, allowWorse });
+      } catch (error) {
+        if (error instanceof RestoreRefusedError) {
+          // The library changed between the look and the click, or no look was possible.
+          setPlan({ set, comparison: error.comparison, stage: 'refused' });
+          return;
+        }
+        throw error;
+      }
       const text = `Restored ${result.restored.join(', ')} from the backup of ${when(set.createdAt)}. ${
         result.removed.length
           ? `Removed ${result.removed.join(' and ')} from the drive, because that backup has none and an old one would be applied over the restored library. `
@@ -323,7 +456,7 @@ export function BackupsDialog({
   const inMirror = sets.filter((s) => s.vaults.includes('mirror')).length;
   const single = health?.singleCopyIds.length ?? 0;
   const anyBusy = busy !== null;
-  const showOffer = canWrite && !autoBackup && !backupOfferDismissed && !confirmRestore && !confirmDelete;
+  const showOffer = canWrite && !autoBackup && !backupOfferDismissed && !plan && !confirmDelete;
 
   if (!open) {
     if (trigger) return <>{trigger(() => setOpen(true))}</>;
@@ -555,24 +688,119 @@ export function BackupsDialog({
           </div>
           <p className="text-xs text-muted-foreground">
             Between {MIN_BACKUP_LIMIT} and {MAX_BACKUP_LIMIT}. Older ones are deleted only after a
-            new backup has been checked, and never the one just made. Each backup is stored twice, so
+            new backup has been checked, and never the one just made. If the library on the drive
+            looks empty or damaged, nothing is deleted at all. Each backup is stored twice, so
             it takes twice its size.
           </p>
         </div>
 
+        {/* Restore: refused first when the backup's library is worse than the drive's */}
+        {plan && plan.stage === 'refused' && plan.comparison && (
+          <div
+            role="alertdialog"
+            aria-labelledby="restore-refused-title"
+            className="mt-3 rounded border border-destructive/60 bg-destructive/10 p-3 text-sm"
+            data-testid="restore-refused"
+          >
+            <p id="restore-refused-title" className="flex items-start gap-2 font-medium text-foreground">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+              Not restored: the library in the backup from {when(plan.set.createdAt)} is worse than the
+              one on the drive
+            </p>
+            <p className="mt-1 text-foreground">
+              <strong>In the backup:</strong> {plan.comparison.backupWords.headline}.
+            </p>
+            <p className="mt-1 text-foreground">
+              <strong>On the drive now:</strong> {plan.comparison.liveWords.headline}.
+            </p>
+            <p className="mt-1 text-muted-foreground">
+              Restoring this backup would make things worse. Nothing on the drive was changed.
+              {plan.comparison.worseFiles.length > 0 && (
+                <>
+                  {' '}
+                  It would replace{' '}
+                  {plan.comparison.worseFiles.map((name, i) => (
+                    <span key={name}>
+                      {i > 0 && ' and '}
+                      <code>{name}</code>
+                    </span>
+                  ))}{' '}
+                  with something that looks worse.
+                </>
+              )}
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button size="sm" onClick={() => setPlan(null)}>
+                Keep the library on the drive
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setPlan({ ...plan, stage: 'anyway' })}
+                disabled={anyBusy}
+              >
+                Restore it anyway
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {/* Restore it anyway: the consequence, said again */}
+        {plan && plan.stage === 'anyway' && plan.comparison && (
+          <div
+            role="alertdialog"
+            aria-labelledby="restore-anyway-title"
+            className="mt-3 rounded border border-destructive/60 bg-destructive/10 p-3 text-sm"
+            data-testid="restore-anyway"
+          >
+            <p id="restore-anyway-title" className="font-medium text-foreground">
+              Replace the library on the drive with one that looks worse?
+            </p>
+            <p className="mt-1 text-foreground">
+              The drive now has: {plan.comparison.liveWords.headline}. After this it will have:{' '}
+              {plan.comparison.backupWords.headline}.
+            </p>
+            <p className="mt-1 text-muted-foreground">
+              What is on the drive now is saved first as a new backup ("Saved before a restore"), so
+              this can be undone. Players may not be able to read the library you end up with.
+            </p>
+            <RestoreScope set={plan.set} />
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                variant="destructive"
+                onClick={() => restore(plan.set, true)}
+                disabled={anyBusy}
+              >
+                Yes, replace it with the worse library
+              </Button>
+              <Button size="sm" onClick={() => setPlan(null)}>
+                Cancel
+              </Button>
+            </div>
+          </div>
+        )}
+
         {/* Confirm: restore */}
-        {confirmRestore && (
+        {plan && plan.stage === 'confirm' && (
           <div
             role="alertdialog"
             aria-labelledby="restore-title"
             className="mt-3 rounded border border-destructive/40 bg-destructive/10 p-3 text-sm"
           >
             <p id="restore-title" className="font-medium text-foreground">
-              Restore the backup from {when(confirmRestore.createdAt)}?
+              Restore the backup from {when(plan.set.createdAt)}?
             </p>
+            {plan.comparison?.backupDoubtful && (
+              <p className="mt-1 text-foreground" data-testid="restore-doubtful">
+                <strong>Be careful:</strong> {plan.comparison.backupWords.headline}. The library on the
+                drive now is not any better ({plan.comparison.liveWords.headline}), so this is
+                allowed, but it may not give you a library that works.
+              </p>
+            )}
             <p className="mt-1 text-muted-foreground">
               This <strong className="text-foreground">replaces</strong>{' '}
-              {confirmRestore.files.map((f, i) => (
+              {plan.set.files.map((f, i) => (
                 <span key={f.name}>
                   {i > 0 && ' and '}
                   <code>PIONEER/rekordbox/{f.name}</code>
@@ -581,7 +809,7 @@ export function BackupsDialog({
               on the drive with the copies in that backup. Any playlist or library change made since
               then goes away from the drive. Your music files are not touched.
             </p>
-            <RestoreScope set={confirmRestore} />
+            <RestoreScope set={plan.set} />
             <p className="mt-1 text-muted-foreground">
               Before anything is replaced, the backup is checked against its checksums and what is on
               the drive now is saved as a new backup ("Saved before a restore"), so you can undo
@@ -592,12 +820,12 @@ export function BackupsDialog({
               <Button
                 size="sm"
                 variant="destructive"
-                onClick={() => restore(confirmRestore)}
+                onClick={() => restore(plan.set)}
                 disabled={anyBusy}
               >
                 Yes, replace the library on the drive
               </Button>
-              <Button size="sm" variant="outline" onClick={() => setConfirmRestore(null)}>
+              <Button size="sm" variant="outline" onClick={() => setPlan(null)}>
                 Cancel
               </Button>
             </div>
@@ -640,7 +868,17 @@ export function BackupsDialog({
           {sets.map((set) => {
             const check = checks[set.id];
             return (
-              <li key={set.id} className="rounded-lg border border-border p-3" data-testid="backup-row">
+              <li
+                key={set.id}
+                className={cn(
+                  'rounded-lg border p-3',
+                  verdicts[set.id] && verdicts[set.id]!.level < 2
+                    ? 'border-destructive/60 bg-destructive/5'
+                    : 'border-border'
+                )}
+                data-testid="backup-row"
+                data-library-level={verdicts[set.id] ? verdicts[set.id]!.level : 'pending'}
+              >
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
                   <span className="font-medium text-foreground">{when(set.createdAt)}</span>
                   <span className="rounded bg-secondary px-1.5 py-0.5 text-[11px] text-secondary-foreground">
@@ -671,6 +909,7 @@ export function BackupsDialog({
                   )}
                   {!check && <span className="text-xs text-muted-foreground">Not checked yet</span>}
                 </div>
+                <RowHealth verdict={verdicts[set.id]} />
                 <ul className="mt-1.5 flex flex-wrap gap-1.5" aria-label="What this backup holds">
                   {(() => {
                     const held = snapshotContents(set);
@@ -692,8 +931,13 @@ export function BackupsDialog({
                 </ul>
                 <p className="mt-1 break-all text-xs text-muted-foreground">
                   {set.files.map((f) => f.name).join(', ')}
-                  {set.stats?.tracks != null && ` · ${set.stats.tracks} tracks`}
-                  {set.stats?.playlists != null && `, ${set.stats.playlists} playlists`}
+                  {/* The count on screen at the time is shown only beside a library that was sound. */}
+                  {(!verdicts[set.id] || verdicts[set.id]!.level === 2) && (
+                    <>
+                      {set.stats?.tracks != null && ` · ${set.stats.tracks} tracks`}
+                      {set.stats?.playlists != null && `, ${set.stats.playlists} playlists`}
+                    </>
+                  )}
                   {set.label ? ` · ${set.label}` : ''}
                 </p>
                 {check?.detail && <p className="mt-1 text-xs text-muted-foreground">{check.detail}</p>}
@@ -702,14 +946,13 @@ export function BackupsDialog({
                   <Button
                     size="sm"
                     className="h-9"
-                    onClick={() => {
-                      setNotice(null);
-                      setConfirmDelete(null);
-                      setConfirmRestore(set);
-                    }}
+                    // A backup whose library looks empty or damaged is never the
+                    // inviting choice: same action, quieter look, and its row says why.
+                    variant={verdicts[set.id] && verdicts[set.id]!.level < 2 ? 'outline' : 'default'}
+                    onClick={() => startRestore(set)}
                     disabled={!canWrite || anyBusy}
                   >
-                    {busy === `restore:${set.id}` ? (
+                    {busy === `restore:${set.id}` || busy === `preview:${set.id}` ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
                     ) : (
                       'Restore this backup'
@@ -740,7 +983,7 @@ export function BackupsDialog({
                     className="ml-auto h-9 w-9 p-0 text-destructive"
                     onClick={() => {
                       setNotice(null);
-                      setConfirmRestore(null);
+                      setPlan(null);
                       setConfirmDelete(set);
                     }}
                     disabled={!canWrite || anyBusy}

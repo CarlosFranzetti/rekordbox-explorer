@@ -139,7 +139,7 @@ describe('BUG 1: a manual backup of a damaged library never rotates good backups
     expect(await ids(fs)).toHaveLength(3);
   });
 
-  it('records the verdict in the manifest, and no count it cannot stand behind', async () => {
+  it('records the verdict in the manifest, beside whatever the screen said', async () => {
     fs.seed(DB, new Uint8Array(0));
     const { set } = await createBackup(fs.root, {
       reason: 'manual',
@@ -147,7 +147,9 @@ describe('BUG 1: a manual backup of a damaged library never rotates good backups
     });
     expect(set.health).toMatchObject({ version: 1, level: 0 });
     expect(set.health!.files).toEqual([{ name: 'export.pdb', bytes: 0, health: 'unreadable' }]);
-    expect(set.stats).toBeUndefined(); // the screen's 3,180 is not a fact about an empty file
+    // The screen's 3,180 is kept as what was asked for, but it is `health` that
+    // says the file holds nothing, and what the next backup is compared against.
+    expect(set.stats).toEqual({ tracks: 3180, playlists: 40 });
 
     const stored = JSON.parse(new TextDecoder().decode(fs.peek(`RBXPLORER_BACKUPS/${set.id}/backup.json`)!));
     expect(stored.health.level).toBe(0);
