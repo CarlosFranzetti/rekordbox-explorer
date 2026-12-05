@@ -46,9 +46,16 @@ Nothing re-lands until these are done.
       has ~20 known table types — but prefer "skip and carry on" over "throw". → `for-later`
 - [ ] **Harden IndexedDB**: don't cache a rejected `dbPromise`, handle `onblocked`, and add
       a timeout so a blocked open can't hang. `src/lib/device-registry.ts` → `for-later`
-- [ ] **Test against a real `export.pdb`.** Every existing test uses fixtures we generated,
-      which are page-aligned by construction — structurally blind to P0 item 3.
-      → *needs the user*
+- [~] **Test against a real `export.pdb`.** *Partly done 2026-12-05, on `main`.* One real
+      export (pyrekordbox's MIT demo data, six tracks) is now a fixture —
+      `src/test/fixtures/real/`, read by `src/lib/real-export.test.ts` — and it immediately
+      exposed a bug in `assessPdb` (`memorystate.md` §1v). **Still open:** it is small, it is
+      not a large library, it is not a damaged one, and **`for-later`'s parser has never read
+      it** — so the alignment and chain-walk suspects above are still untested against a real
+      file. Run `for-later`'s `readFileHeader`/`walkTablePages` over it first; that is an
+      afternoon, and it is the cheapest evidence on the whole P0 list. A *larger* real
+      library, and a real damaged one, still need the user. → `for-later` (parser),
+      *needs the user* (bigger files)
 - [ ] Re-land as a fresh PR from `for-later`, promote, and watch it.
 
 ## Backups and restore on `main` — shipped 2026-12-04
@@ -63,9 +70,15 @@ when the library changed, and truthful drive-write messaging everywhere. See `me
 - [ ] **Try it on a real USB stick on Windows and macOS** — the browser check used the Origin
       Private File System, not a removable drive. FAT32/exFAT name-case and permission-prompt
       behaviour are untested.
-- [ ] Back up `exportLibrary.db` (OneLibrary) too. Today only `export.pdb`/`exportExt.pdb` are covered.
+- [x] Back up `exportLibrary.db` (OneLibrary) too — done on `main` 2026-12-05
+      (`exportLibrary.db` + `-wal`/`-shm` as a set; format version 2; `memorystate.md` §1r).
+      Tested on stand-in bytes; **no real stick and no real OneLibrary WAL** — see the stick item above.
+- [ ] A OneLibrary-only backup is restorable but is **not offered as a recovery source**:
+      `attemptRecovery` reads only a snapshot's `export.pdb`. Decrypt and read the snapshot's
+      `exportLibrary.db` too. → `main`
 - [ ] Port the `main` hardening back to `for-later` (`fs.ts` abort-not-close, `restoreBackup`
-      rollback, `isDriveReachable`) before that branch's editor re-lands.
+      rollback, `isDriveReachable`, and now the OneLibrary set, format version 2 and
+      `findLibrariesInVaults`) before that branch's editor re-lands. → `for-later`
 
 ## P1 — Earn trust in the write path → `for-later`
 
@@ -90,8 +103,17 @@ when the library changed, and truthful drive-write messaging everywhere. See `me
 | ~~**Player silent outside desktop Chrome**~~ — fixed on `main` 2026-12-01. A tap on a phone did nothing at all. The bar now always appears and says why; audio can be added by hand; Firefox and Safari can open a whole drive. | done on `main` |
 | ~~**Tracks dropped over one implausible field**~~ — fixed on `main` 2026-12-01. Bitrate over 10,000 kbps removed real 32-bit/192 kHz files from the library. The field is blanked, the track kept. **Audit `for-later`'s parser for the same.** | `for-later` |
 | ~~**Re-root track locations in a rekordbox XML**~~ (issue #10) — done on `main` 2026-12-01. | done on `main` |
-| Try the phone flow on a **physical iPhone**. Verified only in an emulated profile. | *needs the user* |
-| Parser test coverage on `main`: there is no `rekordbox-parser.test.ts`, which is how §1k went unnoticed. Port the synthetic-database fixture from `for-later`. | `main` |
+| Try the phone flow on a **physical iPhone**: the phone-first opening screen, the waiting panel, recovery from picked files, and whether `picksAreCopied()` is true on real iOS and iPadOS. Verified only in an emulated profile and by tests. `memorystate.md` §1s. | *needs the user* |
+| ~~**An iPhone looked hung when a stick was picked**~~ — done on `main` 2026-12-05. iOS copies every picked file before the page is told (webkit.org/b/228683); the opening screen now offers the library file and a few tracks first, says what is being waited for, and the library view no longer asks a phone to connect the USB folder. §1s. | done on `main` |
+| ~~**A damaged `export.pdb` loaded as "Successfully loaded 0 tracks"**~~ — done on `main` 2026-12-05 (`library-damage.ts`); an intact OneLibrary is shown instead when the drive has one. §1t. | done on `main` |
+| **Port the 2026-12-04/05 work to `for-later`.** `for-later` has **none** of it (checked against `origin/for-later` `d9ad833`). Must come over: `lib/device.ts` + the phone-first `LandingScreen`/`picking` state; `lib/library-damage.ts`; **the `assessPdb` fix in `recovery/assess.ts` — `for-later` still measures against `next_unused_page`** and will call healthy libraries truncated; `lib/anlz/`; `lib/tags/`; `recovery/{from-files,pdb-salvage,rebuild,rebuild-tags,engine-blobs}.ts` and the cue-aware `engine.ts`/`xml.ts`; `TrackCue`/`TrackTempo` in `types/rekordbox.ts`; `RecoverFromFilesDialog`, `RebuildFromDriveDialog`, `RecoveryReportView`; the `real/` fixture with its licence; the OneLibrary backup set (`usb/backup.ts` format 2, `auto-backup.ts`, `findLibrariesInVaults`) and `kind: 'backup'` in `recovery/index.ts`. Port the *tests* with each module — the real-export test is the one that matters. | `for-later` |
+| ~~**Recovery from a legacy or OneLibrary source carried no cue points.**~~ Done on `main` 2026-12-05 (`bedeb85`): `attach-analysis.ts` reads `PIONEER/USBANLZ` and attaches cues and grids to the winning library, matching the analysis file's audio path to `Track.filePath`. **Still open:** it matches by path only, so a drive whose music was moved since analysis matches nothing; `export.pdb` rows carry an `analyze_path` naming the analysis folder, which `Track` and the parser do not read. Not run against a real drive with cues. | `main` |
+| **Rebuild cannot run on a phone** — it needs the whole drive, which a phone copies first (§1s). Nothing offers cues to someone with only an iPhone. Whether any route can is open. | `main` |
+| **Import a recovered XML into rekordbox and see what arrives** — playlists, `POSITION_MARK`, `TEMPO`. Nobody has. Until then every XML this app writes is "documented format", not "verified import". Also settles whether rekordbox reuses the drive's ANLZ files. | *needs the user* |
+| **Hot cues above `Num="3"` and the `Red`/`Green`/`Blue` attributes are unconfirmed.** Export an XML from rekordbox with eight hot cues and coloured cues, and compare with `xml.ts`. | *needs the user* |
+| **Engine blob decoders and ANLZ `PCOB`/`PCO2` have never read a real file with cues.** They follow the Mixxx wiki, libdjinterop and the crate-digger spec; the tests are built from the same descriptions. | *needs the user* |
+| A **real damaged export** as a fixture (a copy of a real file with a table's pages truncated is a start, and `real-export.test.ts` already does that in memory) — and a larger real library. | *needs the user* |
+| ~~Parser test coverage on `main`~~ — `rekordbox-parser.test.ts` exists (2026-12-04, §1n) and `real-export.test.ts` reads a real file (2026-12-05, §1v). | done on `main` |
 | Upload `og-image.png` as GitHub social preview | *repo setting* |
 | ~~**Promote the pinned Vercel deployment**~~ — the Instant-Rollback pin is lifted and pushes auto-promote again; production verified current 2026-09-01 | done |
 | **Enable Web Analytics** — `<Analytics />` is mounted on both branches but the project has it off, so every beacon is dropped. Not doable from an agent container: `get_web_analytics` returns `404 Web Analytics not found` and the Vercel MCP surface has no toggle. One dashboard click, no redeploy needed. | *Vercel setting* |
@@ -113,13 +135,20 @@ when the library changed, and truthful drive-write messaging everywhere. See `me
 | ~~`console.log` per album row in the parser~~ — done 2026-08-14 | `main` |
 | ~~`package.json` still carried the original scaffold's name/version, no `license`/`repository`~~ — done 2026-08-14 | `main` |
 
-## P3 — Read everything → `for-later`
+## P3 — Read everything → `main` for what is read-only, `for-later` for the rest
 
-- [ ] **ANLZ reading** (`PIONEER/USBANLZ/**/*.DAT/.EXT`) — waveform, beatgrid, hot cues,
-      memory points. Read-only. Biggest single UX jump available.
+- [~] **ANLZ reading** (`PIONEER/USBANLZ/**/*.DAT/.EXT/.2EX`) — **the reader exists on `main`**
+      (`src/lib/anlz/`, 2026-12-05): beat grid, memory and hot cues, loops, phrases, the audio
+      path; cues from `.EXT` replace `.DAT`. Today only recovery uses it: **Rebuild**, and attaching cues to a recovered library. **Not done:** show
+      cue points or a beat grid *in the viewer* (a track's detail, the player); the waveform
+      preview is kept as raw bytes and not drawn; `PCOB`/`PCO2` have never been read from a real
+      file with cues. → `main`
 - [x] ~~**Device Library Plus reading**~~ — done, and it needed no WASM. Moved to P7.
 - [ ] **Artwork** from the `artwork` table (page type 13).
-- [ ] **History playlists** (types 11/12) — what you actually played, per gig.
+- [~] **History playlists** (types 11/12) — what you actually played, per gig. *Read by the
+      recovery page scan only* (`pdb-salvage.ts`, as a `HISTORY` folder in a recovered XML),
+      from synthetic pages; the real fixture's history pages hold no rows. The viewer's ordinary
+      reader still ignores them, and nothing yet turns a gig into a tracklist (P11). → `main`
 - [ ] **MyTag** from `exportExt.pdb` (types 3/4).
 
 ## P4 — The crate-digging tier → `for-later`
@@ -183,9 +212,10 @@ browser, with no WASM and no server — see `database.md` §3 and §4.
       says the player prefers OneLibrary; the app should say which one it is showing.
 - [ ] ANLZ writing, without which cues do not exist on a written device.
 
-## P8 — Recover a damaged drive → **shipped on both branches**
+## P8 — Recover a damaged drive → **`main` has all of it; `for-later` has only the original 2026-08 version**
 
-Built against a real casualty and verified against it: 52 playlists, 721 tracks
+The 2026-12-05 routes below exist on `main` only; `for-later` has the original assessment,
+Engine read and XML (and the `assessPdb` bug of `memorystate.md` §1v). Built against a real casualty and verified against it: 52 playlists, 721 tracks
 and 1,391 entries recovered from a drive whose rekordbox databases were 93-96%
 unwritten — 96% for `export.pdb`, 93% for `exportLibrary.db`, 76% for the
 smaller `exportExt.pdb`. Full write-up in `memorystate.md` §1f.
@@ -198,16 +228,37 @@ smaller `exportExt.pdb`. Full write-up in `memorystate.md` §1f.
 - [x] Score every library found, rebuild from the healthiest
 - [x] rekordbox XML output — the safe restore path
 - [x] "Attempt USB recovery" in the app, read-only, never writes
-- [x] 14 tests on synthetic fixtures reproducing the real failure shape
+- [x] Tests on synthetic fixtures reproducing the real failure shape (`assess.test.ts` and
+      friends). **Their `next_unused_page` assumption was wrong** and was caught only by a real
+      export (`memorystate.md` §1v, 2026-12-05) — the fixture builder in `assess.test.ts` now
+      models a real table list.
 - [ ] **Serato and Traktor as further sources.** Same premise as Engine: another
       library on the same stick that was not open when it died.
 - [ ] **Carve unallocated space** for a previous `export.pdb`. exFAT does not zero
       freed blocks, so the old database often still exists. Needs raw block access,
       which a browser cannot do — a desktop-tier feature.
-- [ ] Match tracks across sources by file path so a partial legacy library can be
-      merged with a healthy Engine one rather than one replacing the other.
-- [ ] Recover cues from `PIONEER/USBANLZ` — they survive independently of every
-      database, one file per track, and are pure gold when a library dies.
+- [x] **Recover from individually picked database files** — works on a phone. `from-files.ts`,
+      `RecoverFromFilesDialog`. `main`, 2026-12-05. Not tried on a physical phone.
+- [x] **Page-scan salvage** of `export.pdb`, with HISTORY set lists. `pdb-salvage.ts`. Used only
+      where it finds more; may resurrect deleted rows. `main`, 2026-12-05. History decoding is
+      synthetic-only. `exportExt.pdb` is deliberately not salvaged (its page types collide).
+- [x] **Cue points, loops and beat grids in the recovery XML**, from Engine DJ
+      (`engine-blobs.ts`) or from `USBANLZ` (below). `main`, 2026-12-05. XML unverified in
+      rekordbox; hot cues above `Num="3"` and colour attributes unconfirmed.
+- [x] **Recover cues from `PIONEER/USBANLZ`** — done as **Rebuild from the music files**
+      (`rebuild.ts`, `RebuildFromDriveDialog`, with the tag reader `src/lib/tags/`): a
+      collection with cues and grids and **no playlists** (an optional folder-per-album list is
+      not the DJ's playlists). Whole drive only. `main`, 2026-12-05.
+- [x] **Recovery reads the app's own backups** (`kind: 'backup'`, `findLibrariesInVaults`) —
+      `export.pdb` of the newest four verified snapshots. `main`, 2026-12-05.
+- [x] Join cues to a recovered library by audio path — done for `USBANLZ` (`attach-analysis.ts`).
+- [ ] Match tracks across *sources* by file path so a partial legacy library can be
+      merged with a healthy Engine one rather than one replacing the other. Read
+      `analyze_path` from the track rows to match analysis folders without relying on `PPTH`.
+- [ ] A recovery source for a OneLibrary-only backup (see Backups above).
+- [ ] Tell the user how long Rebuild will take before it starts, from the file count and the
+      bytes it has read so far (`bytesRead` is already reported). Measured nowhere on a real
+      stick.
 
 ## P9 — Audition player → **shipped on both branches**
 
@@ -242,9 +293,13 @@ next/previous follow the current sort and filter.
 - [x] `preview.html` — renders the real table and player against fixture tracks,
       so layout can be checked without a USB. Dev-only; Vite never builds it.
 - [ ] **Waveform from ANLZ.** `PIONEER/USBANLZ` already holds the waveform and
-      beatgrid for every track; drawing it in the scrubber is the obvious next
-      step and needs the ANLZ reader from P3.
-- [ ] Cue-point markers on the scrubber, same source.
+      beatgrid for every track. **The ANLZ reader now exists** (`src/lib/anlz/`, `main`,
+      2026-12-05) and returns the 400-column `PWAV` preview as raw bytes; nothing draws it. To do:
+      find the analysis file for a track (Rebuild already matches path to folder), decode the
+      preview, draw it in the scrubber. A phone copies the files it is given (§1s), so on an
+      iPhone this only works if the analysis files are picked too.
+- [ ] Cue-point markers on the scrubber, same source (`PCOB`/`PCO2` are read; see P3 for the
+      real-file caveat).
 - [ ] Remember volume across sessions.
 - [ ] Media Session API so the OS lock screen and headphone buttons work.
 - [ ] **Volume / gain control.** There is none — playback is at system volume.
@@ -264,9 +319,12 @@ signal). Each of these reads the stick and writes nothing.
       stick, duplicate entries, tracks with no analysis data, formats a given player
       refuses. The most common complaints are all variations of "it failed at the gig".
 - [ ] **Gig history to tracklist.** The HISTORY playlists a player writes to the stick,
-      as text ready to paste into Mixcloud or 1001Tracklists. Needs the history tables.
-- [ ] **Compare two sticks**, and save cue points to XML. Restoring cues is a write and
-      belongs on `for-later`.
+      as text ready to paste into Mixcloud or 1001Tracklists. The history tables are now *decoded*
+      (`pdb-salvage.ts`, recovery only, synthetic pages); the viewer does not read them and
+      nothing formats a tracklist.
+- [ ] **Compare two sticks**, and save cue points to XML. *Saving cues to XML now exists for
+      recovery only* (`xml.ts`); there is no "export this library's cues" from a healthy one.
+      Restoring cues to a drive is a write and belongs on `for-later`.
 
 ## P10 — Playlists from a phone → study in `docs/MOBILE-PLAYLISTS.md`
 

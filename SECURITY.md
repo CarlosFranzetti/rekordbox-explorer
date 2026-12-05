@@ -7,7 +7,8 @@ This app has no server, no accounts and no secrets. Two things matter:
 1. **`export.pdb` is untrusted input.** It is a binary file the app did not write, and a
    malformed or hostile one must not crash, hang, or exfiltrate anything. The same applies
    to every other binary the drive hands us: `exportExt.pdb`, OneLibrary, an Engine DJ
-   database, and the audio files themselves.
+   database, the rekordbox analysis files (`ANLZ*.DAT/.EXT/.2EX`), the tags inside audio files,
+   and any file a person picks by hand.
 2. **Writes are destructive by nature.** The worst realistic outcome is a lost library, not
    a compromised machine — so the safety work lives in `src/lib/usb/`, not here.
 
@@ -44,6 +45,27 @@ database parser:
 
 Both are covered by tests for the truncated and malformed cases specifically, not just
 the happy path.
+
+## Recovery readers (`main`)
+
+The recovery code reads files that are, by definition, damaged — and, if it comes from a picked
+file or a shared stick, possibly hostile. Each reader is written never to throw out and to cost a
+bounded amount:
+
+| Reader | Bound |
+|---|---|
+| `pdb-salvage.ts` | Never throws (the caller treats a throw as "ordinary reading stands"); candidate page sizes are fixed; a test feeds 50 MB of noise and requires it to finish quickly |
+| `anlz/` | Never throws; an overlong or bad section ends parsing with a warning and keeps what came before |
+| `tags/` | Never throws (trouble goes in `warnings`); reads headers only; every length is checked against the bytes present; each walk has a count bound, each tag a 1 MB cap, each file an 8 MB read budget |
+| `engine-blobs.ts` | Throws only `BlobError`, which callers catch; inflated size is checked against the stated length and an 8 MB cap; slot counts are capped. A bad blob costs one track its cues |
+| `from-files.ts` | Maps picked files to fixed drive paths; recognises by name then by magic bytes; nothing is executed or fetched |
+| `attach-analysis.ts` · `anlz-files.ts` | Nothing throws out and on any error the library returns as it went in; the walk is capped (200,000 analysis folders, depth 16) and a `.DAT`/`.EXT` over 4 MB is skipped; four reads at a time |
+| `rebuild.ts` | A file that throws on read is listed and skipped; the scan stops on an abort; a `.DAT`/`.EXT` far larger than a real one is skipped |
+
+Text from tags and cue comments goes into the recovery XML through the same escaper as everything
+else in `xml.ts`, which also strips XML-illegal control characters. **Not claimed:** these readers
+have had unit tests and synthetic hostile inputs, not an independent security review; the
+2026-12-04 review (`memorystate.md` §1n) covered the older parsers.
 
 ## Output escaping — `for-later`
 
@@ -91,7 +113,10 @@ at the drive root, and — on a confirmed restore — the library files of the c
 (plus, in a restore, a stale `exportLibrary.db-wal` / `-shm` the chosen backup does not have, only after
 it was snapshotted; and, when a restore fails verification on a drive that had no such file before, the
 file that restore had just created), and refuses snapshot names that are paths or manifests that name
-any other file. `src/lib/recovery/` stays read-only.
+any other file. `src/lib/recovery/`, `src/lib/anlz/` and `src/lib/tags/` stay read-only: recovery,
+Rebuild and the readers never open a file for writing, and the result is a download generated in the
+browser. (Checked 2026-12-05: `createWritable` appears only in `usb/fs.ts`; `removeEntry` only in
+`usb/fs.ts`, `usb/backup.ts` and the refusing `virtual-fs.ts`.)
 
 On **`for-later`**, drives are still picked read-only and write permission is requested only
 when the user first tries to save. Declining leaves the drive untouched.

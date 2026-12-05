@@ -43,6 +43,21 @@ real SQLCipher database of three Kevin MacLeod tracks (CC BY 4.0,
 incompetech.com). It is the fixture the OneLibrary tests run against, so they
 exercise the genuine production key path rather than something we synthesised.
 
+## Test data: a real rekordbox export — `src/test/fixtures/real/`
+
+`export.pdb` and `exportExt.pdb` here were written by rekordbox itself. They are copied from the
+test data of **[pyrekordbox](https://github.com/dylanljones/pyrekordbox)**
+(`.testdata/export/PIONEER/rekordbox/`), MIT licence. **The licence text is in
+`src/test/fixtures/real/LICENSE-pyrekordbox`**, beside the files; its README
+(`src/test/fixtures/real/README.md`) says where they came from and why they matter. They describe
+six demo tracks and three playlists — nobody's library — and are used only by tests
+(`src/lib/real-export.test.ts`, `src/lib/recovery/from-backup.test.ts`); they are not part of the
+shipped build. Do not edit them; copy the bytes and damage the copy.
+
+Also test data: `src/test/fixtures/engine-m.db` (16 KB, added in commit `718ecd7` for the recovery
+tests). Its provenance is not recorded in this repository — whether it was generated here or came
+from Engine DJ is not stated — so it is not credited above. If you know, say so in this file.
+
 ## Not vendored: the audio decoders
 
 `src/lib/audio/aiff.ts` and `wav.ts` are written from the format specifications
@@ -54,6 +69,13 @@ part this app actually needs — uncompressed PCM out of a chunked container —
 a few hundred lines of arithmetic. Every awkward case is covered by a test
 because there is nothing to cross-check against: Chrome cannot decode AIFF at
 all, so the tests are the only proof the decoder is right.
+
+The tag reader (`src/lib/tags/`) and the analysis-file reader (`src/lib/anlz/`) are likewise
+written from the formats' public descriptions with no dependency. The ANLZ reader follows Deep
+Symmetry's analysis and `rekordbox_anlz.ksy` (crate-digger), cross-checked against pyrekordbox's
+format notes; the Engine DJ cue decoders (`src/lib/recovery/engine-blobs.ts`) follow the Mixxx
+wiki's "Engine library format" and libdjinterop's blob code, as cited in that file. Nothing is
+copied from them.
 
 FLAC, MP3 and AAC are **not** decoded here. The browser plays those natively,
 and shipping a decoder for a format that already works would be strictly worse.

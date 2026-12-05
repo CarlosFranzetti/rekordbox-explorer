@@ -20,6 +20,15 @@ memory and decodes it there — AIFF and some WAV variants are decoded by code i
 because no Chromium can play them. The audio is never uploaded, streamed, or sent to a
 codec service, and nothing is cached to disk.
 
+**Recovery and Rebuild read more of your drive, and send none of it anywhere.** To rebuild from
+your music files the app reads each track's tags (only the header of each file, not the audio),
+the analysis files in `PIONEER/USBANLZ` (beat grids, cue points), the database files (`export.pdb`,
+OneLibrary, Engine DJ's `m.db`) and, if you picked them, individual files from your phone. The
+result is a rekordbox XML generated in your browser and offered as a download. None of this
+touches the network (there is no network call in those modules), and none of it writes to your
+drive; a phone that you pick files on copies them into the browser's own storage first, which is
+the phone's doing and stays on the phone.
+
 ## What is stored locally
 
 **On the live site (`rekordbox-explorer.vercel.app`)** the only thing stored is

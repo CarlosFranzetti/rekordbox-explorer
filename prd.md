@@ -4,9 +4,10 @@
 production rollback · **Owner:** Carlos Franzetti
 
 > **Not all of the list below is parked.** Reading, browsing, auditioning, the drive
-> compatibility check and USB recovery are **live on `main`** and in production. What is
-> built-but-not-deployed is the *editor* half — editing, writing, backups, the device
-> registry and the export formats — which lives on `for-later`. See `memorystate.md`.
+> compatibility check, on-drive backups and restore, and the recovery routes (below) are
+> **live on `main`** and in production. What is built-but-not-deployed is the *editor* half —
+> editing, writing playlists, the device registry and the export formats — which lives on
+> `for-later`. The 2026-12-04/05 recovery work is on `main` **only**. See `memorystate.md`.
 
 ---
 
@@ -47,7 +48,7 @@ answer is *reformat and re-export*.
 | **Read** | Parse `export.pdb` in-browser: tracks, artists, albums, genres, keys, labels, playlist tree. Merge `exportExt.pdb` for missing BPM/genre. |
 | **Browse** | Sortable, resizable, reorderable track table. Playlist tree. Raw file browser. Search. |
 | **Audition** | Play tracks off the drive. Every rekordbox format plays, or names itself as the exception. AIFF and awkward WAV variants are decoded in-app because no Chromium plays them. |
-| **Rescue** | Find an intact library on a drive whose rekordbox databases were cut off mid-write — legacy, OneLibrary, journals, and an Engine DJ library if present. Read-only; outputs rekordbox XML. |
+| **Rescue** | Find an intact library on a drive whose rekordbox databases were cut off mid-write — legacy, OneLibrary, journals, an Engine DJ library if present, and this app's own backups. Read-only; outputs rekordbox XML. Live on `main` (and in its original form on `for-later`). See **Recovery routes** below. |
 | **Edit** | Create / rename / delete playlists and folders. Add, remove and reorder tracks. Undo / redo. Staged until saved. |
 | **Write** | Additive `export.pdb` write of playlist tables only. Existing data preserved byte-for-byte. |
 | **Backups** | Rotating snapshots (3–20, default 5) in **two** on-drive vaults. SHA-256 verified on write and on demand. |
@@ -57,6 +58,29 @@ answer is *reformat and re-export*.
 | **Compatibility** | Detect legacy vs Device Library Plus, state exactly which hardware reads the drive. |
 | **Accessibility** | 10–28 px text scaling with presets, ≥44 px touch targets, keyboard-operable, labelled controls. |
 
+### Recovery routes (`main`, 2026-12-05)
+
+A drive whose library has died should have more than one way back, each honest about its limits.
+All are read-only and all end in rekordbox XML imported **on a computer**. Detail and verification
+status: `memorystate.md` §1u.
+
+| Route | For whom | Brings back | Cannot |
+|---|---|---|---|
+| Search the drive for another copy | Anyone with the drive in a computer | Playlists and tracks from the healthiest library: legacy (also read by page scan, plus HISTORY set lists), OneLibrary, Engine DJ, or a backup this app made. Cue points and grids from Engine, or from the drive's analysis files (`USBANLZ`) attached by audio path. | Cue points where the analysis files did not survive or no longer match the music's paths. A page scan can resurrect deleted rows. |
+| Recover from picked database files | Someone on a **phone**, where the whole drive cannot be read | The same, from the few small library files they pick | Anything not picked; anything needing the audio or analysis files |
+| Rebuild from the music files | A drive whose database is gone but whose music and `USBANLZ` survive | Tags, cue points, hot cues, loops, beat grids | **Playlists, ratings, play counts** — they lived only in the database. Whole drive on a computer only. |
+| Restore a backup | Someone who turned on automatic backups or pressed **Back up now** first | The library exactly as it was, for the players directly, with no rekordbox needed (Chrome or Edge on a computer) | Anything not backed up |
+| Point an XML at a new drive | Someone who moved their music | Track locations rewritten | Changes paths only |
+
+Also in scope since the same day: **saying so when a library is damaged** — a library that opens
+empty or short is an error or a warning with what to do, never a successful load of nothing.
+
+**Not verified, and the product must not claim otherwise:** that rekordbox imports the XML
+(playlists, cue points, beat grids), that it reuses the drive's analysis files afterwards, that
+hot cues past the third slot and cue colours are written as rekordbox expects, and that any of this
+works on a physical iPhone or a real damaged stick. Reading Engine cue data and ANLZ cue sections
+follows published descriptions; no real library with cues has been read.
+
 ### Explicitly out of scope
 
 - **Writing OneLibrary to a drive.** The library layer exists and is tested — see
@@ -65,7 +89,9 @@ answer is *reformat and re-export*.
   Superseded entry: this used to read "key is known, schema is not, nobody has demonstrated
   a working writer". The schema is documented now and a writer exists.
 - **Writing ANLZ files** (waveforms, beatgrids, hot cues). Different format, much larger
-  job, and the failure mode is a library that looks fine and is useless on stage.
+  job, and the failure mode is a library that looks fine and is useless on stage. (*Reading*
+  them is built — `src/lib/anlz/`, used by Rebuild — and drawing a waveform or cue markers from
+  them is roadmap P9.)
 - **Editing track metadata.** Retagging touches string tables shared with every other row —
   far riskier than playlists for far less benefit.
 - **Copying audio onto a drive.** That is a full exporter, not a viewer.
@@ -103,10 +129,13 @@ Current state is snapshotted first, so the restore is undoable.
 **Audition a track** → double-click a row (single tap on a phone) → it plays from the
 stick. Skip forward and back follow the sort and filter currently on screen.
 
-**Rescue a drive that will not load** → open drive → *Recovery* in the sidebar footer →
-*Attempt USB recovery* → every
-library on the stick is assessed and scored → the healthiest is rebuilt as rekordbox XML
-→ import that into rekordbox and re-export the drive. Nothing is written to the stick.
+**Rescue a drive that will not load** → open drive → the screen says the library is damaged
+(and that the music is untouched) → *Recovery* (sidebar footer, or on that screen) → every
+library on the stick, and any backup this app made, is assessed and scored → the healthiest is
+rebuilt as rekordbox XML → import that into rekordbox and re-export the drive. No library at all?
+*Rebuild from files* builds a collection with cue points from the music and analysis files (no
+playlists). On a phone: *Recover playlists from the database files*. Nothing is written to the
+stick by any of these.
 
 ## 7. Risks
 

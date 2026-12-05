@@ -8,7 +8,7 @@ behind it — what was tried before it worked, the exact failure shape of the dr
 recovered, the beliefs that turned out wrong — lives in [`memory.md`](memory.md). Read that
 when something here looks arbitrary and you want to know why.
 
-**Updated:** 2026-12-04 · **Live version:** 0.2.x (viewer) · **Parked version:** 0.3.0 (editor)
+**Updated:** 2026-12-05 · **Live version:** 0.2.x (viewer) · **Parked version:** 0.3.0 (editor)
 
 ---
 
@@ -17,12 +17,16 @@ when something here looks arbitrary and you want to know why.
 | | |
 |---|---|
 | **Production** | `rekordbox-explorer.vercel.app` — the **viewer**, current with `main`. The Instant-Rollback pin is gone; pushes auto-promote again. |
-| **`main`** | The stable viewer, plus everything added since the rollback: drive compatibility check, OneLibrary reading, USB recovery, audition player |
+| **`main`** | The stable viewer, plus everything added since the rollback: drive compatibility check, OneLibrary reading, USB recovery, audition player, on-drive backups and restore, and (2026-12-05) the recovery routes of §1u |
 | **`for-later`** | The full playlist-**editor** release, parked and unmerged, kept in step with every `main` feature above |
 | **PR #9** | Merged, then rolled back. History intact. |
 
-Both branches build clean and pass their suites — `main` 322 tests (2026-12-04), `for-later` 276.
-Everything added since the rollback is now live.
+`main` passes its suite: 579 tests in 53 files, from an actual `npx vitest run` on `bedeb85` (plus
+documentation only) on 2026-12-05 (`npm test` is the authority; a number here goes stale within a
+day). One of four runs that day showed a single failing test that did not reproduce in the next two;
+which test was not captured — treat the suite as possibly timing-sensitive under load.
+`for-later` was recorded at 276 and was **not** re-run on 2026-12-05. A push to `main` reaches
+production only if it passes `tsc` as well as the tests — see §1w.
 
 **`main` is ahead of `for-later` as of 2026-12-01.** The crash screen and boot screen
 (§1h) are on both. Four things landed on `main` only and are *not yet ported*: the player
@@ -30,6 +34,13 @@ working outside Chrome (§1i), the XML relocation tool (§1j), the parser no lon
 tracks over one implausible field (§1k), and the landing-screen feedback link. Porting
 them is roadmap P2. As of 2026-12-04 `main` also has on-drive backups and restore (§1l),
 ported from `for-later` and hardened there first; the hardening should flow back.
+
+**As of 2026-12-05 `for-later` has none of the 2026-12-04/05 recovery work.** None of
+`lib/device.ts`, `lib/library-damage.ts`, `lib/anlz/`, `lib/tags/`,
+`lib/recovery/{from-files,pdb-salvage,rebuild,engine-blobs}.ts`, `RebuildFromDriveDialog` or the
+real-export fixture exists there (checked against `origin/for-later` at `d9ad833`), and its
+`recovery/assess.ts` still measures a file against `next_unused_page` — the bug §1v describes. The
+porting list is in `roadmap.md` P2.
 
 ### How we got here
 
@@ -217,9 +228,10 @@ two playlist tables is unchanged; keep it.
 
 ### Still to wire up
 
-The library layer is done and tested; the app does not use it yet. `useRekordbox`
-still only looks for `export.pdb`, OneLibrary writes do not yet go through
-`commitPlaylists`, and the WAL warning is returned but never displayed. See
+*Corrected 2026-12-05: this section used to say the app did not read OneLibrary at all.*
+`useRekordbox` does read it (`readOneLibraryFromDrive`, in `useRekordbox.ts`), including as the
+fallback when `export.pdb` is damaged (§1t). Still unwired: OneLibrary **writes** do not go through
+`commitPlaylists` (`for-later`), and the WAL warning is returned but never displayed. See
 roadmap P7.
 
 ### The WAL trap
@@ -338,8 +350,9 @@ drive. One extra step, and correct.
 
 ### Techniques now encoded in `src/lib/recovery/`
 
-- **Header-vs-size check** — PDB `next_unused_page x len_page`; SQLite header
-  page count at offset 28. Catches truncation.
+- **Header-vs-size check** — PDB: the last page any table uses, plus one, times `len_page`
+  (**not** `next_unused_page`, which counts reserved page numbers — §1v; this line said
+  otherwise until 2026-12-05); SQLite: header page count at offset 28. Catches truncation.
 - **All-zero page census** — separates *unwritten* from *damaged*, which changes
   the advice completely.
 - **Journal / `-wal` handling** — a **zero-length** `-journal` means the
@@ -705,6 +718,274 @@ protected. Format version 2 adds `exportLibrary.db` and, when present, `exportLi
 
 ---
 
+## 1s. The iPhone "hang" was the phone copying the whole drive (`main`, 2026-12-05)
+
+**Symptom.** On an iPhone, picking a rekordbox stick left the page looking dead. No error, no
+progress, sometimes for minutes.
+
+**Cause.** WebKit's document picker "always produces copies"
+([webkit.org/b/228683](https://bugs.webkit.org/show_bug.cgi?id=228683), cited in `src/lib/device.ts`).
+Every file the person chooses is duplicated into the browser's own storage *before the page is told
+anything*. Choose a whole stick and that is every track on it — tens of gigabytes — copied before
+our code runs a line. The page was not hung; it had not been woken yet. The opening screen offered
+the whole drive first, so a tap on the obvious button started the copy.
+
+What changed:
+
+- **`picksAreCopied()`** (`src/lib/device.ts`) is true when there is no `showDirectoryPicker` *and*
+  the primary pointer is coarse (a finger). It is an inference — no API reports "this picker
+  copies" — chosen so that Android Chrome (has the picker) and desktop Firefox/Safari (a mouse; read
+  in place) are excluded. It decides only what is offered *first* and how it is worded; every route
+  stays reachable, so a wrong guess costs a tap. `device.test.ts` pins the cases.
+- **A phone-first opening screen** (`LandingScreen.tsx`): **Open my library** (the small
+  `export.pdb`, picked on its own), **Play some tracks**, and — in small print, with what it
+  costs — "Open the whole USB anyway" and "play a whole folder".
+- **A waiting panel that says what is being waited for.** `useRekordbox` has a `picking` state
+  (`'library' | 'folder' | 'tracks' | null`), set when a picker opens. While it is set the screen
+  names what is awaited, says on a phone that the phone copies each file first, gives the cost
+  ("a few seconds" per track; for a whole drive "many minutes and may never finish"), says nothing
+  on the drive is changing, and offers **Stop waiting and choose something else**. A dismissed
+  picker sends a `cancel` event, which React does not wire up on inputs, so `LandingScreen` listens
+  on the three inputs directly. Before, none of this existed.
+- **The library view no longer asks a phone to "connect the USB folder"** (`LibraryView.tsx`,
+  `canConnectFolder`; `useAudition.ts` words its hint the same way). That prompt was the same trap
+  reached from the other side: it asked an iPhone user for the whole stick in order to play one
+  track.
+
+**Why "cache only the current and next track" cannot work in a web page on iOS.** It is the obvious
+request: read the file being played and the one after it. But the copy happens inside the picker, at
+pick time, for every file the person selects. The page never receives a handle it could later read a
+byte range from, and iOS has no File System Access API that would provide one. So the choices are a
+few tracks (each copied whole, up front) or the whole drive (everything copied up front); a web page
+has no third. A **native app** is not bound by that picker: it can be handed a folder and read files
+in place. That is reasoning from the platform, not something tried here;
+`docs/MOBILE-PLAYLISTS.md` route C covers what a native shell would cost.
+
+**Not verified:** on a physical iPhone. This was checked in an emulated phone profile and by tests.
+Whether `picksAreCopied()` is true on every iPhone and iPad, and whether the waiting panel appears
+at the right moment on real iOS, is open (§8).
+
+## 1t. A damaged `export.pdb` used to load as "Successfully loaded 0 tracks" (`main`, 2026-12-05)
+
+The parser is forgiving on purpose (§2: degrade, never throw), so a file whose pages were never
+written parsed without complaint and came back empty — under a toast that said the load had
+succeeded. To a DJ with a broken stick that reads as "your library is fine, you simply have no
+music."
+
+`src/lib/library-damage.ts` (`describeLibraryDamage`) runs `assessPdb` after every load, on the
+drive path and the single-file path alike:
+
+- **Empty result:** the load becomes an *error* that says how much of the file was ever written,
+  that the music is untouched (the tracks are separate files in `Contents/`), and points at
+  recovery. If the drive also has a OneLibrary that yields tracks, **that is shown instead**, with
+  a toast saying older players read only `export.pdb` and will not see this stick until it is
+  re-exported (`useRekordbox.ts`).
+- **Partly readable:** the library loads, with a warning toast that it is incomplete.
+- **Offered where the person is.** Recovery and Rebuild (§1u) are on the screen that says the
+  library is damaged, not only inside a loaded library — which a damaged one never reaches.
+
+This warning rests on `assessPdb`, which at the time had the bug in §1v. For a short stretch it
+fired on healthy libraries.
+
+## 1u. New recovery routes (`main`, 2026-12-05)
+
+Recovery still follows §1f — *find an intact library, do not repair a broken one* — and is still
+**read-only**. What changed is how many places an intact copy, or enough to rebuild one, can come
+from. Each route says what it reads, what it brings back, what it cannot, where it is in the UI,
+and how far it was verified. Every route ends in **rekordbox XML**, never an `export.pdb`.
+
+### Recover from individually picked database files — works on a phone
+
+`src/lib/recovery/from-files.ts`, `RecoverFromFilesDialog`; a button on the opening screen.
+
+- **Reads:** whichever of `export.pdb`, `exportExt.pdb`, `exportLibrary.db` (with `-wal`/`-shm`/
+  `-journal`), and Engine's `m.db`/`hm.db` the person picks, one by one. They are placed at the
+  paths `attemptRecovery` expects inside the same read-only `virtual-fs.ts` root the Firefox/Safari
+  folder pick uses, so the recovery engine does not know where its bytes came from.
+- **Recognised by name first, then by first bytes** — an iOS picker renames a duplicate ("m 2.db").
+- **Brings back:** what whole-drive recovery would from those files — playlists and tracks, and
+  Engine cues and grids if `m.db` is among them.
+- **Cannot:** anything that needs the audio files or `USBANLZ` (rebuild, below), or anything not
+  picked.
+- **Why it exists:** an iPhone cannot hand a page a drive (§1s) but can hand it four small files.
+- **Verified:** `from-files.test.ts` and `RecoverFromFilesDialog.test.tsx`, against the repo's
+  fixtures (including `engine-m.db`, whose provenance is not recorded). Not on a physical phone.
+
+### Page-scan salvage
+
+`src/lib/recovery/pdb-salvage.ts`, applied inside `attemptRecovery` (`applySalvage`).
+
+- **Reads:** `export.pdb` only, ignoring its table index. The ordinary reader follows each table's
+  chain from the file header, so one bad header, pointer or link hides every intact page after it.
+  Salvage looks at every page-sized slot, decides from the page's own header whether it is a real
+  page, and decodes the rows. `exportExt.pdb` is excluded: it reuses page-type numbers for other
+  tables, and a page cannot say which file it came from.
+- **Brings back:** tracks, playlists and playlist entries, plus **HISTORY set lists** — the
+  players' record of what was played — from table types **11 and 12 (decimal)**, presented as
+  playlists under a top-level folder named `HISTORY`. The ordinary reader does not read those
+  tables at all.
+- **Used only where it finds more.** Its result replaces the ordinary one only with more playlists
+  (or equal playlists and more tracks); the label gains "(page scan)" and a note says so. When the
+  ordinary result stands, HISTORY lists are still added if one of their entries names a track that
+  is in the library.
+- **Can resurrect deleted rows.** Stale pages still hold rows the DJ deleted. Where a row appears
+  twice the copy on the page with the newest `sequence` wins, but a deleted row with no newer copy
+  comes back. The note says "Playlists or tracks you had deleted may reappear."
+- **Verified:** 25 synthetic cases (damaged, truncated, duplicate, hostile, 50 MB of noise); and on
+  the real export (§1v) it finds the same six tracks as the chain walk, and still six tracks and
+  the playlists after the file header's table index is zeroed. **History decoding has only been
+  exercised on synthetic pages.** The real file has pages of types 11 and 12 but salvage finds no
+  history playlists in them (checked 2026-12-05), and the layout is from the crate-digger spec.
+  The module's own header marks which comments are `[ksy]` (confirmed from the spec) and which are
+  `[inferred]`.
+
+### Cue points, loops and beat grids in the recovery XML
+
+**Where the cues come from.** Three places: the source
+library itself (**Engine DJ**: `readEngineLibraryWithCues`); the drive's **`PIONEER/USBANLZ`**
+analysis files, **attached to whichever library won** (`attach-analysis.ts`, called at the end of
+`attemptRecovery`, merged 2026-12-05 as `bedeb85`); or Rebuild (below), where there is no library at
+all. `export.pdb` and OneLibrary carry no cues of their own, so a salvaged legacy library gets its
+cues from `USBANLZ` or not at all. Attachment matches an analysis file's stamped audio path (`PPTH`)
+to `Track.filePath`; where a track already has cues from its source they are kept and never merged
+with a second set; if two analysis folders claim one audio file, the one with more cues wins. It
+never makes recovery fail: on any error the library comes back as it went in, and the report line
+("Analysis files on the drive: N read, M tracks matched; …") says how many matched. **Not done:**
+`export.pdb` track rows carry an `analyze_path` that names the analysis folder directly; `Track`
+does not carry it and the parser does not read it, so only the audio path is used — a drive whose
+music was moved or renamed since analysis will match nothing. Needs the whole drive (no phone).
+
+`src/lib/recovery/xml.ts` (`toRekordboxXmlWithReport`); `TrackCue` and `TrackTempo` on `Track`.
+
+- **Writes:** `POSITION_MARK` (cues and loops) and `TEMPO` (beat grid, compressed to tempo
+  *changes*: rekordbox `TEMPO` elements are changes, not one per beat) per track, **only when the
+  source library supplied them**. No source, no cues — and the recovery summary says which
+  (`attemptRecovery` counts tracks with cues and states the result either way).
+- **What is and is not confirmed — all of it unverified against rekordbox itself:**
+  - Hot-cue `Num`: the spec documents **A–C (0–2)** only. A community post shows `Num="3"`.
+    **Nothing found confirms anything above 3.** rekordbox has eight slots (A–H), so 0–7 are
+    written and a higher number is dropped and counted, not guessed.
+  - `Red`/`Green`/`Blue` on a `POSITION_MARK`: seen only on hot cues of `Type="0"` in real exports
+    quoted in that post; the official format list does not mention them. They are written only
+    there, never on loops or memory cues.
+  - Whether rekordbox **reuses the ANLZ files already on the drive** after an XML import — and so
+    whether tracks are re-analysed — is unknown. Do not promise a DJ otherwise.
+- **Engine DJ source:** `readEngineLibraryWithCues` (`recovery/engine.ts`) decodes `PerformanceData`
+  (`engine-blobs.ts`: quick cues, loops, beat data, track data; Qt-compressed, inflated with
+  `DecompressionStream`). A track whose blobs will not decode loses its cues, never the library;
+  failures go in `cueWarnings`. **The decoders follow the Mixxx wiki and libdjinterop. No real
+  Engine DJ library with cues has been read.** The tests build blobs from those descriptions, so
+  they prove agreement with the sources, not that the sources are right.
+
+### ANLZ reader, tag reader, and Rebuild from the music files
+
+For a drive with no usable database at all.
+
+- **`src/lib/anlz/`** reads `PIONEER/USBANLZ/**/ANLZ0000.DAT|.EXT|.2EX`: beat grid (`PQTZ`),
+  memory/hot cues and loops (`PCOB`, `PCO2`, with colour and comment, hot cues D–H), phrases
+  (`PSSI`) and the audio file's path (`PPTH`). The waveform preview is kept as raw bytes only.
+  `mergeAnlz` lets `.EXT` cues replace the `.DAT` cue for the same slot, so a damaged `.EXT` loses
+  nothing. It never throws. **Its README's caveat: no real sample file with cues was available** —
+  `PCOB`/`PCO2` are checked against the spec and synthetic files only.
+- **`src/lib/tags/`** reads title, artist, album, genre, year, BPM, key, label, duration, bitrate
+  and codec from MP3 (ID3v1/v2, Xing), AIFF, WAV, FLAC, M4A and Ogg. **It reads only headers.**
+  Files are 50–120 MB on a slow stick, so it fetches a small window, jumps by the declared chunk
+  sizes and steps over cover art; an ID3 chunk behind 70 MB of AIFF costs tens of KB. Every result
+  carries **`bytesRead`** — the measure of that idea. A test can assert how little was read, and the
+  Rebuild report totals it. Each file has an 8 MB budget.
+- **`src/lib/recovery/rebuild.ts` + `RebuildFromDriveDialog`** walk `Contents/`, read each file's
+  tags, find the `USBANLZ` folder that names that audio path, and join the two into a collection
+  with cues and grids. It shows progress, has a **Stop** button, and reports audio with no
+  analysis, analysis with no audio, and unreadable files. It is offered in the sidebar footer
+  beside Recovery and on the screen that says a library is damaged.
+- **Brings back:** per-track tags, cue points, hot cues, loops, beat grids. **Cannot bring back:**
+  playlists, ratings, play counts — those only ever lived in the database. An **optional** checkbox
+  writes one playlist per folder (Artist, then Album) from where the files sit; that is the folder
+  layout, **not** the DJ's playlists. Missing tags fall back to names guessed from folders, and the
+  report counts how many.
+- **Needs the whole drive open.** On a phone it cannot run (§1s); the dialog says so and points at
+  the individual-files route.
+- **Verified:** unit tests and the dialog test, and — per the commit message of `39aead1` — a
+  browser run on the real export in which the rebuild wrote beat grids into the XML. **Not run
+  against a real drive full of music, and the XML was not imported into rekordbox.**
+
+### Recovery reads this app's own backups
+
+`attemptRecovery` calls `findLibrariesInVaults` (`usb/backup.ts`) and adds up to the newest four
+verified snapshots as sources with **`kind: 'backup'`**. A verified backup from last week is a
+complete library, and it used to sit unmentioned while recovery reported failure. Reading needs no
+write access, so it works on a `virtual-fs.ts` root. When the best source is a backup the advice
+leads with "open Backups and restore it", which needs no computer. **Limit:** only the snapshot's
+`export.pdb` is read here; a OneLibrary-only backup can be restored from Backups but does not appear
+as a recovery source. A backup that parses to zero tracks is skipped.
+
+### Backups include OneLibrary
+
+Recorded in §1r (format version 2: `exportLibrary.db` plus `-wal`/`-shm` as a set; version 1 still
+restores). Not repeated here.
+
+## 1v. The first real export, and the bug it showed at once (`main`, 2026-12-05)
+
+Every `.pdb` fixture before this was generated by this project's own code. A fixture we write
+agrees with whatever we believe about the format; it cannot tell us we are wrong. That is the blind
+spot §2 and §6 name, and "test against a real `export.pdb`" had sat on the roadmap as P0 for months.
+
+`src/test/fixtures/real/` now holds an `export.pdb` and `exportExt.pdb` written by rekordbox itself,
+taken from [pyrekordbox](https://github.com/dylanljones/pyrekordbox)'s test data
+(`.testdata/export/PIONEER/rekordbox/`, MIT; `LICENSE-pyrekordbox` sits beside them and
+`docs/THIRD-PARTY.md` credits it). Six demo tracks, three playlists, nobody's library. **Do not edit
+them; copy the bytes and damage the copy** — `src/lib/real-export.test.ts` does exactly that.
+
+**The first time `assessPdb` read it, a perfectly healthy file came out "truncated — only 85%
+written".** The header's `next_unused_page` says 53; the file holds 45 pages. `next_unused_page`
+counts page numbers rekordbox has **reserved** (each table keeps an "empty candidate" next page),
+not pages that exist. Our synthetic fixtures had set it to the file's real length, so every test
+agreed with the mistake.
+
+What the format actually does, from this file:
+
+- A healthy file is exactly **`max(last_page over all tables) + 1`** pages.
+- **Blank (all-zero) pages are normal** inside a healthy file. They matter only where a table's
+  chain runs through one — a page a table needs and rekordbox never wrote.
+- If the table list cannot be read at all the file is reported as "its own index cannot be read"
+  (health `damaged`), not "cut short": nothing is known to be missing.
+
+`assess.ts` now measures against the last page a table uses and follows each chain
+(`blankPagesInChains`). `next_unused_page` survives only as the fallback for a header that lists no
+tables.
+
+**What it cost.** The damage warning of §1t reached `main` at 08:00 UTC on 2026-12-05 (`3c78769`)
+and this fix at 08:26 (`39aead1`), by commit timestamps. In that window the warning could tell a
+DJ with a healthy library that it was incomplete, and the same wrong check fed the auto-backup
+"doubt" decision (§1l). How long production actually served the intermediate build was not checked
+against Vercel. Neither check writes anything to a drive.
+
+**What it resolves, and what it does not.** It *partly* closes the P0 item. It is **one small demo
+export** — not a large real library, and not a real *damaged* one. It says nothing about the
+alignment and chain-walk suspects of §2 on `for-later`, and nothing about a CDJ. The general rule:
+**a test pinned to a fixture we built proves only that we agree with ourselves.** Get a real file
+first.
+
+## 1w. Process lessons from the same day (2026-12-05)
+
+- **A type error in a *test* file stops the production build.** `npm run build` is
+  `tsc -b && vite build`, and `tsconfig.app.json` includes all of `src`, tests too. `b091143`
+  ("Fix a type error in the backup recovery test") exists because the previous commit did not
+  build; its message records that production stayed on the build before it. The live site was never
+  broken — it just did not change, and nothing said so. A passing `npm test` does not prevent this:
+  vitest does not type-check.
+- **Rules that follow.** Every agent works on its **own port** (third argument to
+  `scripts/serve-production.cjs`; §1p records two agents testing each other's build).
+  **`npm run build` must print Vite's "built" line before any push.** After every push, **verify
+  the live asset hash**: fetch the live page, take the hashed entry-script name, and compare it with
+  the one in the local `dist/`. A `READY` deployment is not evidence the alias moved (§1).
+- **An interrupted session lost work-in-progress.** From the session's own account — the repository
+  cannot show this: an interruption killed three agents mid-task with unpushed work, which was
+  saved afterwards from their worktrees. Rule: push work-in-progress to a `wip/` branch early and
+  often. A worktree is not a backup.
+
+---
+
 ## 2. The rollback: ranked suspects
 
 Nobody captured the error, so this is analysis, not diagnosis. Ranked by how well each
@@ -722,8 +1003,9 @@ catastrophic symptom instead of a visible error. **Fix this first regardless.**
 exact multiple of the page size. A real `export.pdb` with any trailing bytes now fails to
 load **entirely**, where before it loaded fine. The old parser also allowed up to 1000
 tables; the new one caps at 64. Verified by reading the code; **not** verified against a
-real-world file, because we have never tested against one — every test uses synthetic
-fixtures we generated ourselves, which are page-aligned by construction. **This is the
+real-world file, because (when this was written) we had never tested against one — every test
+used synthetic fixtures we generated ourselves, which are page-aligned by construction. One real
+export has since been added (§1v); it is small, and `for-later`'s parser has still not read it. **This is the
 most plausible functional trigger and the tests are structurally blind to it.**
 
 **3. `walkTablePages` stops on `page.type !== table.type`.**
@@ -874,7 +1156,7 @@ user can supply the actual console error, most of this list collapses to one ite
   returns, legacy-only drives stop working on that model.
 - **Vercel rollback pins the alias** — see §1.
 - **`main` is protected**; no force-pushes. Plan forward-only.
-- **All testing is synthetic.** No real `export.pdb`, no real CDJ. See §2.
+- **Almost all testing is synthetic.** One small real export (six tracks, §1v) is the only file rekordbox wrote that any test reads; there is no large real library, no real damaged one, and no real CDJ. See §2.
 - **PDF export needs the network the first time it is used.** jsPDF is lazy-loaded, so a
   DJ who opened the app at home and exports a setlist offline in the booth gets an error
   where the eager bundle used to just work. Chrome also keeps a failed dynamic `import()`
@@ -895,8 +1177,9 @@ user can supply the actual console error, most of this list collapses to one ite
   injection — `failWritesMatching`, `corruptWritesMatching`, `failMkdirMatching`. This is
   how "the drive corrupts a write mid-commit" became a unit test.
 
-276 tests across 18 suites. **Their blind spot: they only ever see files we generated.**
-That is why the recovery and audio suites matter — they reproduce failure shapes
+276 tests across 18 suites on `for-later` (last recorded; not re-run 2026-12-05). **Their blind
+spot: they only ever see files we generated** — on `main` that is now true of everything except
+`src/lib/real-export.test.ts` (§1v). That is why the recovery and audio suites matter — they reproduce failure shapes
 taken from a real casualty rather than shapes our own writers produce.
 
 ---
@@ -936,9 +1219,23 @@ blocked structurally, not by permissions. See `memory.md` §7 for the proof.
 
 5. **Get the actual rollback error.** Everything in §2 is ranked guessing without it. This
    is still the single biggest unknown in the project.
-6. Test against a real `export.pdb` and real CDJ hardware. Every current fixture is
-   synthetic and page-aligned by construction, which is structurally blind to the
-   alignment suspect.
+6. Test against real CDJ hardware, and against a **larger real `export.pdb`** — ideally a real
+   damaged one. One six-track real export is in the repo (§1v); it settled the
+   `next_unused_page` question and nothing else. `for-later`'s parser has not read it.
+6a. **A physical iPhone and a real stick.** The phone-first screen, the waiting panel and the
+   individual-files recovery (§1s, §1u) were checked in an emulated phone profile and by tests
+   only. Does `picksAreCopied()` hold on real iOS and iPadOS? Does the waiting panel appear at the
+   right moment? Also still untried on a removable drive: Backups (§1l, §1r).
+6b. **Import a recovered XML into rekordbox.** Nobody has verified any XML this app writes against
+   rekordbox itself — playlists, cue points (`POSITION_MARK`) or beat grids (`TEMPO`). Until someone
+   does, "recovered" means "written in the documented format", not "imported".
+6c. **Hot-cue numbers above 3 and the `Red`/`Green`/`Blue` attributes** (§1u): unconfirmed. Export a
+   rekordbox XML with eight hot cues and with coloured cues and compare.
+6d. **Engine DJ blob layouts and ANLZ cue sections.** `engine-blobs.ts` follows the Mixxx wiki and
+   libdjinterop; `anlz` `PCOB`/`PCO2` follow the crate-digger spec. No real Engine library with
+   cues and no real ANLZ file with cues has been read. Hand one over and diff.
+6e. **Rebuild on a real drive full of music**, for time (it reads tags over USB) and for how many
+   tracks match their analysis folder.
 
 **Ordinary work, unblocked.**
 
@@ -946,8 +1243,10 @@ blocked structurally, not by permissions. See `memory.md` §7 for the proof.
    on both branches — the next production failure of the editor will be readable.
 7a. Port the 2026-12-01 `main` work to `for-later`: player outside Chrome, XML relocation,
    the landing-screen feedback link, and an audit of its parser for §1k.
-8. Wire OneLibrary into the app — the library layer is done and tested, but the load and
-   commit paths still only look for `export.pdb` (roadmap P7).
+7b. Port the 2026-12-04/05 recovery work to `for-later` (list in `roadmap.md` P2) — above all the
+   `assessPdb` fix of §1v, which `for-later` still lacks.
+8. Wire OneLibrary into the app's *write* path — reading is wired (`readOneLibraryFromDrive`); the
+   commit path still only looks for `export.pdb` (roadmap P7).
 
 ~~Promote the pinned deployment~~ — resolved; the Instant-Rollback pin is lifted and
 pushes auto-promote again. ~~A corrupt USB is incoming~~ — resolved; it was recovered in
