@@ -214,7 +214,7 @@ export function RebuildFromDriveDialog({
                       <>
                         {' '}
                         <strong className="text-foreground">{plural(report.withGuessedNames, 'track')}</strong> had
-                        no usable tag, so their names come from the file and folder names. Check those.
+                        no usable tag, so {report.withGuessedNames === 1 ? 'its name comes' : 'their names come'} from the file and folder names. Check {report.withGuessedNames === 1 ? 'it' : 'those'}.
                       </>
                     )}
                   </li>
@@ -229,12 +229,12 @@ export function RebuildFromDriveDialog({
                   )}
                   {report.unmatchedAnalysis.length > 0 && (
                     <li>
-                      {plural(report.unmatchedAnalysis.length, 'analysis folder')} belong to music that is no longer on the drive; left out.
+                      {plural(report.unmatchedAnalysis.length, 'analysis folder')} {report.unmatchedAnalysis.length === 1 ? 'belongs' : 'belong'} to music that is not on the drive; left out.
                     </li>
                   )}
                   {report.collisions > 0 && (
                     <li>
-                      {plural(report.collisions, 'track')} had more than one analysis; the one with the most cues was used.
+                      {plural(report.collisions, 'extra analysis', 'extra analyses')} for the same music; the copy with the most cues was used.
                     </li>
                   )}
                   {report.failedReads.length > 0 && (
