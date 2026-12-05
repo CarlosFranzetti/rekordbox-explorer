@@ -19,7 +19,14 @@
  */
 
 import { assessPdb, assessSqlite, describeSidecar, type Assessment } from './assess';
-import { readEngineLibraryWithCues, ENGINE_DB_RELPATH, type EngineLibrary } from './engine';
+import {
+  readEngineLibraryWithCues,
+  locateEngineDatabases,
+  describeEngineFile,
+  describeMissingEngineDb,
+  ENGINE_DB_RELPATH,
+  type EngineLibrary,
+} from './engine';
 import { toRekordboxXml, countEntries } from './xml';
 import { salvagePdb } from './pdb-salvage';
 import { attachAnalysis, type AttachReport } from './attach-analysis';
@@ -264,30 +271,78 @@ export async function attemptRecovery(root: FileSystemDirectoryHandle, options: 
     sources.push(source);
   }
 
-  // 3. Engine DJ — the one that saved the drive this was written for.
+  // 3. Engine DJ — the one that saved the drive this was written for. Looked for
+  // in `Engine Library/Database2/m.db` and the older `Engine Library/m.db`, in
+  // any letter case; if both are there the better reading is kept.
   {
-    const file = await getFile(root, ENGINE_DB_RELPATH);
-    if (file) {
-      const bytes = new Uint8Array(await file.arrayBuffer());
+    const found = await locateEngineDatabases(root);
+    let chosen: RecoverySource | undefined;
+    const others: string[] = [];
+    const score = (s: RecoverySource) => [s.playlistCount ?? -1, s.trackCount ?? -1];
+    for (const candidate of found.candidates) {
+      const bytes = new Uint8Array(await candidate.file.arrayBuffer());
+      const shown = candidate.path.join('/');
       const source: RecoverySource = {
         kind: 'engine',
         label: 'Engine DJ library',
-        path: ENGINE_DB_RELPATH.join('/'),
-        bytes: file.size,
+        path: shown,
+        bytes: candidate.file.size,
         assessment: assessSqlite(bytes),
-        sidecarNotes: await sidecarNotes(root, ENGINE_DB_RELPATH),
+        sidecarNotes: await sidecarNotes(root, candidate.path),
       };
-      try {
-        // With cue points where they can be read. Failing to read them costs
-        // only the cues; the playlists come back either way.
-        const db: EngineLibrary = await readEngineLibraryWithCues(bytes);
-        source.library = db;
-        source.trackCount = db.tracks.length;
-        source.playlistCount = countPlaylists(db);
-      } catch (err) {
-        source.error = err instanceof Error ? err.message : 'Could not be read.';
+      if (candidate.file.size === 0) {
+        source.error = describeEngineFile(shown, 0, 'the file is empty, so nothing was ever saved in it.');
+      } else {
+        try {
+          // With cue points where they can be read. Failing to read them costs
+          // only the cues; the playlists come back either way.
+          const db: EngineLibrary = await readEngineLibraryWithCues(bytes);
+          source.library = db;
+          source.trackCount = db.tracks.length;
+          source.playlistCount = countPlaylists(db);
+          if (db.notes) source.sidecarNotes.push(...db.notes);
+          if (db.problem) source.error = describeEngineFile(shown, candidate.file.size, db.problem);
+        } catch (err) {
+          const why = err instanceof Error ? err.message : 'Could not be read.';
+          source.error = describeEngineFile(shown, candidate.file.size, why);
+        }
       }
-      sources.push(source);
+      if (!chosen) {
+        chosen = source;
+        continue;
+      }
+      const [pa, ta] = score(chosen);
+      const [pb, tb] = score(source);
+      const [winner, loser] = pb > pa || (pb === pa && tb > ta) ? [source, chosen] : [chosen, source];
+      others.push(
+        loser.library
+          ? `${loser.path} was also read: ${loser.playlistCount} playlists, ${loser.trackCount} tracks. It had less, so this copy was used.`
+          : `${loser.path} was also found but not used: ${loser.error ?? 'it could not be read'}`
+      );
+      chosen = winner;
+    }
+    if (chosen) {
+      chosen.sidecarNotes.push(...others);
+      sources.push(chosen);
+    } else if (found.folder) {
+      // The folder is there and no database in it: say so rather than saying nothing.
+      sources.push({
+        kind: 'engine',
+        label: 'Engine DJ library',
+        path: found.folder,
+        bytes: 0,
+        assessment: {
+          health: 'unreadable',
+          completeness: 0,
+          pagesPresent: 0,
+          pagesExpected: 0,
+          pagesBlank: 0,
+          summary: 'No database file was found in the Engine folder.',
+          detail: [],
+        },
+        sidecarNotes: [],
+        error: describeMissingEngineDb(found.folder, found.listing),
+      });
     }
   }
 
