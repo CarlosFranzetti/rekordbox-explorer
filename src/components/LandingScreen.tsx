@@ -489,7 +489,7 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
 
         {status.type === 'error' && (
           <>
-            <StateMessage tone="destructive" title="That did not open">{status.message}</StateMessage>
+            <StateMessage tone="destructive" title="Something went wrong">{status.message}</StateMessage>
             {tools}
             {primaryRows}
           </>
