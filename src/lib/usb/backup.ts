@@ -125,8 +125,8 @@ export const RESCUE_FOLDER_PREFIX = 'RESCUE_';
 const VAULT_INDEX_FILE = 'manifest.json';
 
 /**
- * `pre-write` is only ever found on drives touched by the parked editor build;
- * this build never makes one, but it must still list and restore it.
+ * `pre-write` is made by the playlist editor (`commit.ts`) before every write;
+ * the viewer on `main` never makes one, but must still list and restore it.
  */
 export type BackupReason = 'manual' | 'pre-write' | 'pre-restore' | 'first-open';
 

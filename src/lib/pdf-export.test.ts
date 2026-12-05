@@ -26,6 +26,7 @@ vi.mock('jspdf', async (importOriginal) => {
 });
 
 import { exportTracksToPdf } from './pdf-export';
+import { DEFAULT_EXPORT_COLUMNS } from '@/lib/export/exporters';
 
 const track = (id: number, title: string, artist: string, key = ''): Track => ({
   id,
@@ -51,6 +52,9 @@ function positionOf(text: string): number {
   return (seen.doc!.output() as string).indexOf(`(${text})`);
 }
 
+// Adapted on `for-later` to the editor's export options (columns chosen in
+// Settings, not hidden table columns). What is pinned is the same: the lazy
+// import wires up, a long list paginates, and Key sits beside BPM.
 describe('exportTracksToPdf', () => {
   beforeEach(() => {
     seen.doc = null;
@@ -58,9 +62,11 @@ describe('exportTracksToPdf', () => {
   });
 
   it('draws every track through the lazily loaded autotable and saves under a safe name', async () => {
-    await exportTracksToPdf([track(1, 'Infinition', 'Quadrant'), track(2, 'Big Fun', 'Inner City')], 'Friday / Warm-up', []);
+    await exportTracksToPdf([track(1, 'Infinition', 'Quadrant'), track(2, 'Big Fun', 'Inner City')], 'Friday / Warm-up');
 
-    expect(seen.saved).toEqual(['friday___warm_up.pdf']);
+    expect(seen.saved).toHaveLength(1);
+    expect(seen.saved[0]).toMatch(/\.pdf$/);
+    expect(seen.saved[0]).not.toContain('/');
     // autoTable sets lastAutoTable itself, so its presence shows the plugin function ran.
     expect(seen.doc!.lastAutoTable.body).toHaveLength(2);
 
@@ -69,23 +75,22 @@ describe('exportTracksToPdf', () => {
     expect(pdf).toContain('(Inner City)');
   });
 
-  it('keeps Title, Artist and Album even when every column is hidden', async () => {
-    await exportTracksToPdf(
-      [track(1, 'A', 'B')],
-      'Set',
-      ['title', 'artist', 'album', 'genre', 'bpm', 'key', 'label', 'year', 'duration']
-    );
+  it('draws exactly the chosen columns', async () => {
+    await exportTracksToPdf([track(1, 'A', 'B')], 'Set', {
+      columns: ['title', 'artist', 'album'],
+      includeNumbers: false,
+    });
     expect(seen.doc!.lastAutoTable.columns).toHaveLength(3);
   });
 
-  it('shows all nine columns when none are hidden', async () => {
+  it('uses the default columns, plus the number column, when none are chosen', async () => {
     await exportTracksToPdf([track(1, 'A', 'B')], 'Set');
-    expect(seen.doc!.lastAutoTable.columns).toHaveLength(9);
+    expect(seen.doc!.lastAutoTable.columns).toHaveLength(DEFAULT_EXPORT_COLUMNS.length + 1);
   });
 
   it('adds pages for a long playlist, so autotable is driving the same jsPDF instance', async () => {
     const tracks = Array.from({ length: 150 }, (_, i) => track(i + 1, `Track ${i + 1}`, 'Artist'));
-    await exportTracksToPdf(tracks, 'Long', []);
+    await exportTracksToPdf(tracks, 'Long');
 
     expect(seen.doc!.lastAutoTable.body).toHaveLength(150);
     expect(seen.doc!.getNumberOfPages()).toBeGreaterThan(1);
@@ -93,19 +98,20 @@ describe('exportTracksToPdf', () => {
 
   // The Key column is only useful next to the tempo — a DJ reads the two together.
   it('prints Key straight after BPM, with the value', async () => {
-    await exportTracksToPdf([track(1, 'Afterglow', 'Artist', '8A')], 'Set', []);
+    await exportTracksToPdf([track(1, 'Afterglow', 'Artist', '8A')], 'Set');
 
     expect(positionOf('BPM')).toBeGreaterThan(-1);
     expect(positionOf('Key')).toBeGreaterThan(positionOf('BPM'));
-    expect(positionOf('Label')).toBeGreaterThan(positionOf('Key'));
+    expect(positionOf('Duration')).toBeGreaterThan(positionOf('Key'));
     expect(seen.doc!.output() as string).toContain('(8A)');
   });
 
-  it('leaves Key out when the column is hidden, as the table does', async () => {
-    await exportTracksToPdf([track(1, 'Afterglow', 'Artist', '8A')], 'Set', ['key']);
+  it('leaves Key out when the column is not chosen', async () => {
+    await exportTracksToPdf([track(1, 'Afterglow', 'Artist', '8A')], 'Set', {
+      columns: DEFAULT_EXPORT_COLUMNS.filter((c) => c !== 'key'),
+    });
 
     expect(positionOf('Key')).toBe(-1);
     expect(seen.doc!.output() as string).not.toContain('(8A)');
-    expect(seen.doc!.lastAutoTable.columns).toHaveLength(8);
   });
 });

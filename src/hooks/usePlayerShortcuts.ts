@@ -20,7 +20,14 @@ export function usePlayerShortcuts(handlers: Partial<Record<ShortcutAction, () =
       // selection, a dialog closing on Escape.
       if (event.defaultPrevented || event.isComposing) return;
       // A dialog is open: the page behind it is not listening.
-      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      // Radix dialogs (the playlist editor, Settings, My drives on this branch)
+      // mark themselves open with data-state rather than aria-modal.
+      if (
+        document.querySelector(
+          '[role="dialog"][aria-modal="true"], [role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]'
+        )
+      )
+        return;
       const action = actionFor(event);
       if (!action || shouldIgnore(event.target, action)) return;
       const run = latest.current[action];

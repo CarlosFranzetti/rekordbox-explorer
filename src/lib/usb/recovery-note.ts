@@ -41,7 +41,9 @@ read.
 ${APP_NAME} writes only these things to this drive: the two backup
 folders listed below, this note, a rescue folder (RESCUE_<date>, inside
 the first backup folder) only when you press "Save the rescue to this
-drive", and - only when you press "Restore this backup" - the library files in PIONEER/rekordbox that the backup holds
+drive", the playlists in export.pdb - only when you save a playlist
+edit, and only after a verified backup was made - and,
+only when you press "Restore this backup", the library files in PIONEER/rekordbox that the backup holds
 (export.pdb and exportExt.pdb for older players; exportLibrary.db and,
 if the backup has them, its -wal and -shm files for newer players),
 after saving a copy of what was there first. A restore also removes a
@@ -81,7 +83,8 @@ Backups made by older versions of this app hold only the two .pdb files.
 BOTH COPIES ARE ON THIS DRIVE. If the drive itself fails, they go with
 it. Use "Download as .zip" in Backups to keep a copy somewhere else.
 
-The live database (this app only replaces it when you press Restore) is:
+The live database (this app changes it only when you save a playlist
+edit or press Restore) is:
 
       ${databasePath}
 

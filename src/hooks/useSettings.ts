@@ -1,8 +1,19 @@
 import { useEffect, useCallback, useSyncExternalStore } from 'react';
 import type { ColorScheme } from '@/components/SettingsPanel';
 import { DEFAULT_BACKUP_LIMIT, MAX_BACKUP_LIMIT, MIN_BACKUP_LIMIT } from '@/lib/usb/backup';
+import { DEFAULT_EXPORT_COLUMNS, type ExportColumn } from '@/lib/export/exporters';
 
 const STORAGE_KEY = 'rekordbox-viewer-settings';
+
+export const MIN_FONT_SIZE = 10;
+export const MAX_FONT_SIZE = 28;
+
+export const FONT_PRESETS = [
+  { label: 'Compact', size: 11 },
+  { label: 'Default', size: 14 },
+  { label: 'Large', size: 18 },
+  { label: 'Booth', size: 24 },
+] as const;
 
 export interface Settings {
   colorScheme: ColorScheme;
@@ -23,6 +34,13 @@ export interface Settings {
    * every analysis file on the drive, which is slow on a big stick.
    */
   backupCues: boolean;
+  /** Columns written by the exporters (CSV, M3U, PDF...). */
+  exportColumns: ExportColumn[];
+  /** Paper size for PDF export. */
+  pdfPageSize: 'a4' | 'letter';
+  pdfOrientation: 'portrait' | 'landscape';
+  pdfIncludeNumbers: boolean;
+  pdfIncludeFooter: boolean;
 }
 
 const DEFAULT_SETTINGS: Settings = {
@@ -33,13 +51,34 @@ const DEFAULT_SETTINGS: Settings = {
   backupLimit: DEFAULT_BACKUP_LIMIT,
   backupOfferDismissed: false,
   backupCues: false,
+  exportColumns: [...DEFAULT_EXPORT_COLUMNS],
+  pdfPageSize: 'a4',
+  pdfOrientation: 'portrait',
+  pdfIncludeNumbers: true,
+  pdfIncludeFooter: true,
 };
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), max);
+}
 
 function sanitize(raw: Partial<Settings>): Settings {
   const merged = { ...DEFAULT_SETTINGS, ...raw };
   const limit = Number(merged.backupLimit);
   return {
     ...merged,
+    fontSize: clamp(Number(merged.fontSize) || DEFAULT_SETTINGS.fontSize, MIN_FONT_SIZE, MAX_FONT_SIZE),
+    hiddenColumns: Array.isArray(merged.hiddenColumns)
+      ? merged.hiddenColumns.filter((c) => typeof c === 'string')
+      : [],
+    exportColumns:
+      Array.isArray(merged.exportColumns) && merged.exportColumns.length > 0
+        ? merged.exportColumns
+        : [...DEFAULT_EXPORT_COLUMNS],
+    pdfPageSize: merged.pdfPageSize === 'letter' ? 'letter' : 'a4',
+    pdfOrientation: merged.pdfOrientation === 'landscape' ? 'landscape' : 'portrait',
+    pdfIncludeNumbers: merged.pdfIncludeNumbers !== false,
+    pdfIncludeFooter: merged.pdfIncludeFooter !== false,
     autoBackup: merged.autoBackup === true,
     backupOfferDismissed: merged.backupOfferDismissed === true,
     backupCues: merged.backupCues === true,
@@ -115,6 +154,44 @@ export function useSettings() {
     update((prev) => ({ ...prev, fontSize }));
   }, []);
 
+  const adjustFontSize = useCallback((delta: number) => {
+    update((prev) => ({ ...prev, fontSize: prev.fontSize + delta }));
+  }, []);
+
+  const toggleExportColumn = useCallback((columnKey: ExportColumn) => {
+    update((prev) => {
+      const next = prev.exportColumns.includes(columnKey)
+        ? prev.exportColumns.filter((key) => key !== columnKey)
+        : [...prev.exportColumns, columnKey];
+      // Always leave something to export.
+      return { ...prev, exportColumns: next.length > 0 ? next : prev.exportColumns };
+    });
+  }, []);
+
+  const setPdfPageSize = useCallback((pdfPageSize: Settings['pdfPageSize']) => {
+    update((prev) => ({ ...prev, pdfPageSize }));
+  }, []);
+  const setPdfOrientation = useCallback((pdfOrientation: Settings['pdfOrientation']) => {
+    update((prev) => ({ ...prev, pdfOrientation }));
+  }, []);
+  const setPdfIncludeNumbers = useCallback((pdfIncludeNumbers: boolean) => {
+    update((prev) => ({ ...prev, pdfIncludeNumbers }));
+  }, []);
+  const setPdfIncludeFooter = useCallback((pdfIncludeFooter: boolean) => {
+    update((prev) => ({ ...prev, pdfIncludeFooter }));
+  }, []);
+
+  /** Back to the defaults for appearance and export. Backup choices are kept. */
+  const resetSettings = useCallback(() => {
+    update((prev) => ({
+      ...DEFAULT_SETTINGS,
+      autoBackup: prev.autoBackup,
+      backupLimit: prev.backupLimit,
+      backupOfferDismissed: prev.backupOfferDismissed,
+      backupCues: prev.backupCues,
+    }));
+  }, []);
+
   const toggleColumnVisibility = useCallback((columnKey: string) => {
     update((prev) => {
       const isHidden = prev.hiddenColumns.includes(columnKey);
@@ -151,8 +228,20 @@ export function useSettings() {
     backupLimit: settings.backupLimit,
     backupOfferDismissed: settings.backupOfferDismissed,
     backupCues: settings.backupCues,
+    exportColumns: settings.exportColumns,
+    pdfPageSize: settings.pdfPageSize,
+    pdfOrientation: settings.pdfOrientation,
+    pdfIncludeNumbers: settings.pdfIncludeNumbers,
+    pdfIncludeFooter: settings.pdfIncludeFooter,
     setColorScheme,
     setFontSize,
+    adjustFontSize,
+    toggleExportColumn,
+    setPdfPageSize,
+    setPdfOrientation,
+    setPdfIncludeNumbers,
+    setPdfIncludeFooter,
+    resetSettings,
     toggleColumnVisibility,
     setAutoBackup,
     setBackupLimit,
@@ -160,3 +249,5 @@ export function useSettings() {
     dismissBackupOffer,
   };
 }
+
+export type SettingsApi = ReturnType<typeof useSettings>;

@@ -18,6 +18,7 @@ import { describeLibraryDamage, describeUnreadableLibrary } from '@/lib/library-
 import { getSettings } from '@/hooks/useSettings';
 import { canWriteToDirectory, supportsWriteAccess } from '@/lib/usb/fs';
 import { runAutoBackup } from '@/lib/usb/auto-backup';
+import { rememberDevice } from '@/lib/device-registry';
 import type { RekordboxDatabase } from '@/types/rekordbox';
 
 function countPlaylists(playlists: Playlist[]): number {
@@ -236,6 +237,14 @@ export function useRekordbox() {
             });
           }
 
+          // The device registry (editor build) is a convenience; it must never
+          // break loading a drive.
+          void rememberDevice({
+            volumeName: handle.name,
+            database: mergedDb,
+            libraries: { hasLegacy: check.legacy !== null, hasPlus: check.oneLibrary !== null },
+          }).catch(() => {});
+
           // After the library is showing, never before.
           void autoBackupAfterLoad(handle, mergedDb);
         } catch (parseError) {
@@ -273,6 +282,11 @@ export function useRekordbox() {
                 libraries: { hasLegacy: false, hasPlus: true },
                 drive,
               });
+              void rememberDevice({
+                volumeName: handle.name,
+                database: oneDb,
+                libraries: { hasLegacy: false, hasPlus: true },
+              }).catch(() => {});
               toast({
                 title: 'OneLibrary loaded',
                 description: `${oneDb.tracks.length} tracks. This drive will not show up on older CDJs.`,

@@ -472,7 +472,7 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
             <h1 className="text-xl font-bold text-foreground sm:text-2xl">Rekordbox Explorer</h1>
           </div>
           <p className="text-sm text-foreground/80">
-            Look through a rekordbox USB and play its tracks, here in your browser. Nothing is uploaded.
+            Look through a rekordbox USB, play its tracks and edit its playlists, here in your browser. Nothing is uploaded; every playlist save backs the library up on the drive first.
           </p>
         </header>
 

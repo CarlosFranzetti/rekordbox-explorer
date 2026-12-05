@@ -127,6 +127,15 @@ describe('LibraryView on a phone-sized viewport', () => {
     );
   });
 
+  it('shows the musical Key on a phone, which is the whole point of having it', () => {
+    // Harmonic mixing is the reason the column exists, and a phone is where you
+    // check it — in a booth, away from the laptop. A reduced mobile column set
+    // would hide it on exactly the device it is for.
+    const { container } = render(<LibraryView {...props} />);
+    expect(headers(container)).toContain('Key');
+    expect(visibleText(container)).toContain('8A');
+  });
+
   it('renders the same columns on a phone as on a desktop', () => {
     const { container } = render(<LibraryView {...props} />);
     const mobileHeaders = headers(container);
