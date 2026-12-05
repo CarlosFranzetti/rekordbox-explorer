@@ -30,12 +30,18 @@ import {
   MAX_BACKUP_LIMIT,
   MIN_BACKUP_LIMIT,
   MIRROR_VAULT_PATH,
+  NEWER_PLAYERS_LABEL,
+  OLDER_PLAYERS_LABEL,
+  ONELIBRARY_DB,
+  ONELIBRARY_SHM,
+  ONELIBRARY_WAL,
   PRIMARY_VAULT_PATH,
   createBackup,
   deleteBackup,
   listBackups,
   readBackupFile,
   restoreBackup,
+  snapshotContents,
   verifyBackup,
   type BackupHealth,
   type StoredBackup,
@@ -63,13 +69,46 @@ interface BackupsDialogProps {
 const when = (iso: string) => new Date(iso).toLocaleString();
 const totalSize = (set: StoredBackup) => set.files.reduce((sum, f) => sum + f.size, 0);
 
+/** What a restore will and will not do to the two libraries, said before the button. */
+function RestoreScope({ set }: { set: StoredBackup }) {
+  const { older, newer } = snapshotContents(set);
+  const names = set.files.map((f) => f.name);
+  return (
+    <div className="mt-1 space-y-1 text-muted-foreground" data-testid="restore-scope">
+      {!newer && (
+        <p>
+          The library for newer players (OneLibrary, <code>{ONELIBRARY_DB}</code>) is{' '}
+          <strong className="text-foreground">not in this backup</strong>, so the one on the drive,
+          if any, will be left exactly as it is. It may no longer match the restored library.
+        </p>
+      )}
+      {!older && (
+        <p>
+          The library for older players (<code>export.pdb</code>) is{' '}
+          <strong className="text-foreground">not in this backup</strong>, so the one on the drive,
+          if any, will be left exactly as it is.
+        </p>
+      )}
+      {newer && (
+        <p>
+          The OneLibrary files are restored together as one set.
+          {!names.includes(ONELIBRARY_WAL) || !names.includes(ONELIBRARY_SHM)
+            ? ` This backup has no ${[ONELIBRARY_WAL, ONELIBRARY_SHM].filter((n) => !names.includes(n)).join(' or ')}, so any on the drive is removed (after being saved), or the old one would be applied on top of the restored library.`
+            : ''}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /**
  * Backups of the rekordbox library, kept on the drive itself.
  *
  * This is the only window in the app that writes to a drive (apart from the
  * automatic backup it switches on), and what it writes is spelled out on screen:
  * two backup folders, the note at the drive root, and - on a confirmed Restore -
- * the two library files.
+ * the library files the chosen backup holds (and the removal of a leftover
+ * OneLibrary -wal / -shm).
  */
 export function BackupsDialog({
   root,
@@ -196,7 +235,11 @@ export function BackupsDialog({
       setConfirmRestore(null);
       if (!root || !(await allowedToWrite())) return;
       const result = await restoreBackup(root, set, { limit: backupLimit });
-      const text = `Restored ${result.restored.join(' and ')} from the backup of ${when(set.createdAt)}. ${
+      const text = `Restored ${result.restored.join(', ')} from the backup of ${when(set.createdAt)}. ${
+        result.removed.length
+          ? `Removed ${result.removed.join(' and ')} from the drive, because that backup has none and an old one would be applied over the restored library. `
+          : ''
+      }${
         result.safetySnapshotId
           ? `What was on the drive before is saved as backup ${result.safetySnapshotId}. `
           : ''
@@ -251,9 +294,14 @@ export function BackupsDialog({
         data: new TextEncoder().encode(
           `Rekordbox Explorer backup archive\nExported ${new Date().toISOString()}\n\n` +
             `Each folder is one snapshot of a rekordbox device library.\n` +
-            `To restore by hand: copy export.pdb (and exportExt.pdb if present)\n` +
-            `from a snapshot folder into PIONEER/rekordbox/ on the drive,\n` +
-            `then eject the drive properly.\n\n` +
+            `To restore by hand: copy EVERY library file in a snapshot folder\n` +
+            `(export.pdb, exportExt.pdb, exportLibrary.db, exportLibrary.db-wal,\n` +
+            `exportLibrary.db-shm - whichever are there; not backup.json) into\n` +
+            `PIONEER/rekordbox/ on the drive, then eject the drive properly.\n` +
+            `The three exportLibrary.db files belong together. If the snapshot has\n` +
+            `no exportLibrary.db-wal or -shm, delete any on the drive, or an old\n` +
+            `journal is applied over the library you put back. If the snapshot has\n` +
+            `no exportLibrary.db at all, leave the OneLibrary files on the drive alone.\n\n` +
             `See ${RECOVERY_NOTE_FILENAME} at the root of the drive for the full guide.\n`
         ),
       });
@@ -308,14 +356,30 @@ export function BackupsDialog({
         </div>
 
         <p className="text-sm text-muted-foreground">
-          A backup is a copy of your library files, <code>export.pdb</code> and{' '}
-          <code>exportExt.pdb</code>, saved twice on the drive itself: in <code>{PRIMARY}</code> and
-          in <code>{MIRROR}</code>. Every copy is read back and checked before it counts.{' '}
+          A backup is a copy of your library, saved twice on the drive itself: in{' '}
+          <code>{PRIMARY}</code> and in <code>{MIRROR}</code>. It holds the library for older players
+          (<code>export.pdb</code>, <code>exportExt.pdb</code>) and, if the drive has one, the library
+          for newer players, OneLibrary (<code>{ONELIBRARY_DB}</code> with its{' '}
+          <code>-wal</code> and <code>-shm</code> files, kept together as one set). Every copy is read
+          back and checked before it counts.{' '}
           <strong className="text-foreground">
             This is the only place this app writes to your drive:
           </strong>{' '}
           those two folders, a note called <code>{RECOVERY_NOTE_FILENAME}</code> at the drive root,
-          and, only when you confirm a restore, the two library files.
+          and, only when you confirm a restore, the library files in that backup. A restore also
+          removes a leftover <code>{ONELIBRARY_WAL}</code> or <code>{ONELIBRARY_SHM}</code> when the
+          backup has none, after saving it.
+        </p>
+        <p
+          className="mt-2 flex items-start gap-2 text-sm text-muted-foreground"
+          data-testid="offsite-hint"
+        >
+          <Download className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>
+            Both copies are on this drive, so if the drive fails they go with it. Use{' '}
+            <strong className="text-foreground">Download all as .zip</strong> (or Download .zip on one backup) to keep a copy somewhere
+            else, such as your computer.
+          </span>
         </p>
 
         {cannotWriteWhy && (
@@ -512,6 +576,7 @@ export function BackupsDialog({
               on the drive with the copies in that backup. Any playlist or library change made since
               then goes away from the drive. Your music files are not touched.
             </p>
+            <RestoreScope set={confirmRestore} />
             <p className="mt-1 text-muted-foreground">
               Before anything is replaced, the backup is checked against its checksums and what is on
               the drive now is saved as a new backup ("Saved before a restore"), so you can undo
@@ -601,6 +666,25 @@ export function BackupsDialog({
                   )}
                   {!check && <span className="text-xs text-muted-foreground">Not checked yet</span>}
                 </div>
+                <ul className="mt-1.5 flex flex-wrap gap-1.5" aria-label="What this backup holds">
+                  {(() => {
+                    const held = snapshotContents(set);
+                    return (
+                      <>
+                        {held.older && (
+                          <li className="rounded border border-border px-1.5 py-0.5 text-xs text-foreground">
+                            {OLDER_PLAYERS_LABEL}
+                          </li>
+                        )}
+                        {held.newer && (
+                          <li className="rounded border border-border px-1.5 py-0.5 text-xs text-foreground">
+                            {NEWER_PLAYERS_LABEL}
+                          </li>
+                        )}
+                      </>
+                    );
+                  })()}
+                </ul>
                 <p className="mt-1 break-all text-xs text-muted-foreground">
                   {set.files.map((f) => f.name).join(', ')}
                   {set.stats?.tracks != null && ` · ${set.stats.tracks} tracks`}
