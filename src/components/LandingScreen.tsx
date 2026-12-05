@@ -9,6 +9,8 @@ import { isDirectoryInputSupported } from '@/lib/virtual-fs';
 import { AUDIO_ACCEPT } from '@/lib/audio/loose';
 import { picksAreCopied } from '@/lib/device';
 import { RelocateXmlDialog } from '@/components/RelocateXmlDialog';
+import { RecoveryDialog } from '@/components/RecoveryDialog';
+import { RebuildFromDriveDialog } from '@/components/RebuildFromDriveDialog';
 import { RecoverFromFilesDialog } from '@/components/RecoverFromFilesDialog';
 import { BackupsDialog } from '@/components/backup/BackupsDialog';
 
@@ -468,6 +470,23 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
 
           {(status.type === 'idle' || status.type === 'error' || status.type === 'invalid') && <RelocateXmlDialog />}
           {(status.type === 'idle' || status.type === 'error' || status.type === 'invalid') && <RecoverFromFilesDialog />}
+
+          {/* The drive is open but its library is not usable. Everything that can
+              be tried with the whole drive in hand belongs here, where the person
+              is — these used to be reachable only from inside a loaded library. */}
+          {rootHandle && (status.type === 'error' || status.type === 'partial' || status.type === 'invalid') && (
+            <div className="space-y-2 rounded-lg border bg-card p-3 text-sm">
+              <p className="text-muted-foreground">
+                This drive is open. Two things can be tried with it, and neither writes anything:
+                look for another copy of the library on it, or rebuild the collection from the
+                music files and their cue points.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <RecoveryDialog root={rootHandle} />
+                <RebuildFromDriveDialog root={rootHandle} />
+              </div>
+            </div>
+          )}
 
           {/* A library that will not open is exactly when a backup on the drive matters. */}
           {rootHandle && (status.type === 'error' || status.type === 'partial') && (

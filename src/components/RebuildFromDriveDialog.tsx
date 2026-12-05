@@ -121,7 +121,7 @@ export function RebuildFromDriveDialog({
         title="Rebuild a collection from the audio files on the drive"
       >
         <Hammer className="h-4 w-4" />
-        <span className="hidden sm:inline">Rebuild from files</span>
+        <span>Rebuild from files</span>
       </Button>
     );
   }
@@ -213,8 +213,9 @@ export function RebuildFromDriveDialog({
                     {report.withGuessedNames > 0 && (
                       <>
                         {' '}
-                        <strong className="text-foreground">{plural(report.withGuessedNames, 'track')}</strong> had
-                        no usable tag, so {report.withGuessedNames === 1 ? 'its name comes' : 'their names come'} from the file and folder names. Check {report.withGuessedNames === 1 ? 'it' : 'those'}.
+                        <strong className="text-foreground">{plural(report.withGuessedNames, 'track')}</strong>{' '}
+                        {report.withGuessedNames === 1 ? 'was' : 'were'} missing a title, artist or album in the tags, so that
+                        part was filled in from the file and folder names. Check {report.withGuessedNames === 1 ? 'it' : 'those'}.
                       </>
                     )}
                   </li>

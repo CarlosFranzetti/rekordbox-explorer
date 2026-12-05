@@ -41,7 +41,7 @@ describe('RebuildFromDriveDialog', () => {
     const dialog = document.querySelector('[role="dialog"]')!;
     expect(dialog.textContent).toMatch(/2 music files/);
     expect(dialog.textContent).toMatch(/Tags found in 1 of 2 files/);
-    expect(dialog.textContent).toMatch(/2 tracks had no usable tag/);
+    expect(dialog.textContent).toMatch(/2 tracks were missing a title, artist or album/);
     expect(dialog.textContent).toMatch(/Not recovered: playlists, ratings and play counts/);
     expect(dialog.textContent).toMatch(/Preferences/);
     expect(button(dialog as HTMLElement, /Download rekordbox XML/)).toBeTruthy();

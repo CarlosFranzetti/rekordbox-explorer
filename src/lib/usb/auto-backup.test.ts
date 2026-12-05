@@ -14,7 +14,13 @@ function validDb(seed: number): Uint8Array {
   const view = new DataView(bytes.buffer);
   view.setUint32(0x04, 4096, true); // page size
   view.setUint32(0x08, 20, true); // tables
-  view.setUint32(0x0c, 2, true); // pages the header says exist
+  view.setUint32(0x0c, 2, true); // next_unused_page
+  // Every table starts and ends on page 1, as a tiny real library's would. The
+  // file is measured against these, not against next_unused_page.
+  for (let t = 0; t < 20; t++) {
+    view.setUint32(0x1c + t * 16 + 8, 1, true); // first_page
+    view.setUint32(0x1c + t * 16 + 12, 1, true); // last_page
+  }
   return bytes;
 }
 

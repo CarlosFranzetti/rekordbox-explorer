@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils';
 import type { Playlist, ViewMode, LibraryPresence } from '@/types/rekordbox';
 import { SettingsPanel, type ColorScheme } from './SettingsPanel';
 import { RecoveryDialog } from './RecoveryDialog';
+import { RebuildFromDriveDialog } from './RebuildFromDriveDialog';
 import { BackupsDialog } from './backup/BackupsDialog';
 import { Monitor, HelpCircle, HardDrive } from 'lucide-react';
 import {
@@ -267,6 +268,7 @@ export function PlaylistSidebar({
           onRestored={onReloadLibrary}
         />
         <RecoveryDialog root={rootHandle ?? null} />
+        <RebuildFromDriveDialog root={rootHandle ?? null} />
         <CompatibilityIndicator libraries={libraries} />
       </div>
     </div>
