@@ -15,6 +15,7 @@ Format mechanics live in `research_playlistHelp.md`. This is the decision record
 | **`exportExt.pdb`** | MyTag extension | same folder | No | ✅ Read only |
 | **`exportLibrary.db`** | OneLibrary (was Device Library Plus). SQLite. | `PIONEER/rekordbox/exportLibrary.db` | **SQLCipher** | ✅ **Read**; playlist writing built, not yet shipped |
 | **`m.db`** | Engine DJ (Denon). SQLite. | `Engine Library/Database2/m.db` | No | ✅ Read, **for recovery only** — see §5a |
+| **`ANLZ0000.DAT` / `.EXT` / `.2EX`** | Per-track analysis: beat grid, cues, loops, waveforms, phrases | `PIONEER/USBANLZ/Pxxx/xxxxxxxx/` | No | ✅ **Read only** (`main`, 2026-12-05) — see §7 |
 | **`master.db`** | Desktop rekordbox 6/7 collection | App Support | **SQLCipher** | ❌ Out of scope for a browser |
 
 The fourth row is the one people are surprised by, and it is the reason a drive that
@@ -33,6 +34,20 @@ the entire premise of the project.
 **Against:** Nothing meaningful. Worst case is a misparse showing wrong metadata.
 
 **State: shipped and live on `main`.**
+
+**What a real file taught us about the header (2026-12-05).** The file header holds
+`len_page`, `num_tables`, `next_unused_page`, `sequence`, then one 16-byte pointer per table
+from `0x1c` (type, empty candidate, `first_page`, `last_page`). **`next_unused_page` is not
+the number of pages in the file.** It counts page numbers rekordbox has *reserved* — each table
+keeps an "empty candidate" next page — so it runs ahead of the file. In the real export in
+`src/test/fixtures/real/`, the header says 53 and the file holds 45 pages; the highest
+`last_page` of any table is 44. **A healthy file is exactly `max(last_page) + 1` pages.**
+Measuring a file against `next_unused_page` called every healthy export "truncated, 85%
+written". Related: **all-zero pages are normal inside a healthy file** (12 of the 45 here);
+they indicate damage only where a table's `first_page → next_page → … → last_page` chain runs
+through one. Our synthetic fixtures had set `next_unused_page` to the true page count, which is
+why nothing caught this until a real file was read. (The writer's patch of
+`next_unused_page` on `for-later` is a separate matter and is not touched by this finding.)
 
 **Caveat we learned the hard way:** the rewritten parser on `for-later` is *stricter* than
 the original and can reject files the old one tolerated — see `memorystate.md` §2. Strict
@@ -63,7 +78,9 @@ merely unusual. Prefer "skip the bad row, keep the library" over "throw".
   (`page_flags & 0x40`). Not known to matter for playlists. Not proven irrelevant.
 - **The failure mode is somebody's gig.** "Device Library is corrupted" mid-set, and there
   is no official repair tool — the vendor's answer is reformat and re-export.
-- **We have never tested on real hardware.** Everything is synthetic fixtures.
+- **We have never tested on real hardware.** Almost everything is synthetic fixtures. Since
+  2026-12-05 one small real rekordbox export (six tracks) is read by `main`'s tests; the
+  writer on `for-later` has not read it, and no CDJ has read anything we wrote.
 - **Rekordbox can undo it.** A re-export from the desktop app rewrites `export.pdb` and
   device-only playlists vanish.
 - **It does not reach newer gear.** OPUS-QUAD, OMNIS-DUO, XDJ-AZ, CDJ-3000X need Device
@@ -104,6 +121,19 @@ Measured: a 25-page real export decrypts in 155 ms.
 installation, not machine- or licence-bound, and it protects a file the user already owns
 on hardware they already own. Reading your own library is the defensible case; that is
 the line this project stays on.
+
+### The WAL is part of the library — a set of three files
+
+`exportLibrary.db` is SQLite in WAL mode. A committed transaction lives in
+`exportLibrary.db-wal` until it is folded into the `.db`, so **the `.db` alone can be an older
+library** — or, on a fresh export, nearly empty (the "WAL trap" in `memorystate.md` §1d). We cannot
+replay a WAL, so the reader warns. What *can* be done is to treat `exportLibrary.db`,
+`-wal` and `-shm` as one unit: **backups capture, verify and restore all three together**
+(format version 2, `src/lib/usb/backup.ts`, 2026-12-05). A restore of a snapshot that has no
+`-wal`/`-shm` *removes* the live ones, because SQLite would replay a leftover WAL over the restored
+database; the removal comes after the pre-restore snapshot, so it is undoable. A set is read file by
+file, so rekordbox writing between reads could tear it — the drive is expected to be idle. Tested on
+stand-in bytes; **no real OneLibrary WAL has been through this** (`memorystate.md` §1r).
 
 **State: done.** `src/lib/onelibrary/`, 10 reader tests on `main` against a real encrypted export, 18 on `for-later` once the writer suite is counted.
 Wired into the app's load path on both branches: `useRekordbox` calls
@@ -196,6 +226,14 @@ destination. We do not write Engine libraries and have no reason to.
 forgiving b-tree walker as OneLibrary, because a real SQLite engine rejects a truncated
 file outright and the whole point is reading one that is damaged.
 
+**Cue points, loops and beat grids from Engine (`main` only, 2026-12-05).** They live in the
+`PerformanceData` table as zlib-compressed blobs behind a 4-byte big-endian length (Qt's
+`qCompress`): quick cues, loops, beat data, track data (sample rate). `engine-blobs.ts` decodes
+them from the Mixxx wiki's "Engine library format" and libdjinterop's `quick_cues`, `loops`,
+`beat_data` and `track_data` blobs. Inflating uses the browser's `DecompressionStream`. **No real
+Engine library with cues has been read.** A track whose blobs will not decode loses its cues and
+nothing else.
+
 ---
 
 ## 6. rekordbox XML — the sanctioned path
@@ -209,9 +247,53 @@ rekordbox. It cannot put a playlist on a stick for tonight.
 **Verdict: always support it. It is the safety valve** — whenever a binary write is too
 risky, XML is the honest fallback.
 
-**State: export shipped on `for-later`. Import is P5.**
+**State: export shipped on `for-later`. Import is P5.** The recovery XML on `main`
+(`src/lib/recovery/xml.ts`) is a second, separate emitter. Since 2026-12-05 it can carry cue
+points and loops (`POSITION_MARK`) and a beat grid (`TEMPO`) when the source supplied them.
+**Nobody has imported any XML this app wrote into rekordbox.** Open questions, each recorded in
+`xml.ts`: hot-cue `Num` above 3 is unconfirmed (the spec documents A–C, a community post shows
+`Num="3"`; we write 0–7 and drop the rest); `Red`/`Green`/`Blue` on a hot cue are seen in real
+exports quoted by that post but absent from the official list; and whether rekordbox reuses the
+drive's ANLZ files after an import, or re-analyses, is not known.
 
 ---
+
+## 7. ANLZ analysis files — read, never written (`main`)
+
+`PIONEER/USBANLZ/Pxxx/xxxxxxxx/ANLZ0000.DAT`, `.EXT`, and `.2EX` on newer exports: one set per
+track, each stamped with the path of the audio file it belongs to (`PPTH`, UTF-16BE). They do not
+depend on `export.pdb`, so they survive when it does not.
+
+| Section | In | Holds | Read by `src/lib/anlz/` |
+|---|---|---|---|
+| `PPTH` | all | audio path | yes |
+| `PQTZ` | DAT | beat grid (beat 1–4, BPM ×100, ms) | yes |
+| `PCOB` | DAT | memory cues, hot cues A–C, loops | yes |
+| `PCO2` | EXT | cues with colour and comment, quantised loops, hot cues D–H | yes |
+| `PWAV` | DAT | 400-column waveform preview | raw bytes only; not drawn |
+| `PSSI` | EXT | phrases; XOR-masked in newer files | yes |
+| `PVBR`, `PWV2`–`PWV7`, `PWVC`, `PQT2` | all | VBR index, other waveforms, extended beat grid | names only |
+
+`mergeAnlz` lets `.EXT` cues replace the `.DAT` cue for the same slot, so a damaged `.EXT` costs
+nothing. **Caveat, from the reader's own README: no real sample file with cues was available**;
+`PCOB` and `PCO2` are checked against the spec and synthetic files only. Authority: Deep Symmetry's
+ANLZ analysis and `rekordbox_anlz.ksy` in crate-digger.
+
+Why this matters for OneLibrary: rekordbox leaves OneLibrary's `cue` table empty (§4), so ANLZ is
+where a drive's cues are on *every* modern export. `main` reads them only in Rebuild
+(`recovery/rebuild.ts`); it does not yet show them in the viewer or draw the waveform (roadmap P9).
+Writing ANLZ stays out of scope.
+
+## 8. History tables (`export.pdb` types 11 and 12)
+
+The players record what was played as HISTORY playlists: table type **11** (`history_playlists`,
+`id` and a name) and **12** (`history_entries`: `track_id`, `playlist_id`, `entry_index`, in that
+order). The page-type numbers are decimal and are easily confused with `unknown_17`/`unknown_18`
+and type 19 (`history`, sync information) — those are **not** the history rows. Playlist ids here
+are their own namespace, separate from the ordinary playlist tables. `pdb-salvage.ts` reads them
+(recovery only) and presents them under a top-level `HISTORY` folder. **Layout is from the
+crate-digger spec, exercised on synthetic pages only**: the real export in the repo has pages of
+types 11 and 12 but no history rows in them.
 
 ## Principles this record encodes
 

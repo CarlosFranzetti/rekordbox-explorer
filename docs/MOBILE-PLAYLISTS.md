@@ -27,6 +27,14 @@ platform one:
 | Android Chrome | ✅ | **(verify)** — the File System Access API has been arriving on Android; test `showDirectoryPicker` and `createWritable` on a real phone with a USB-C stick before assuming either way |
 | iPhone / iPad, any browser | One file at a time | ❌ — every iOS browser is WebKit, and WebKit has no way to write to a user-chosen location. A page can only offer a *download*. |
 
+Reading is constrained too, and 2026-12-05 showed how: WebKit's document picker "always
+produces copies" ([webkit.org/b/228683](https://bugs.webkit.org/show_bug.cgi?id=228683)), so
+picking a whole stick makes the phone copy every track *before the page is told anything*. A web
+page on iOS therefore cannot read just the track it is playing — it can be given a few small files,
+or everything. `main` now offers the library file and a few tracks first on a phone
+(`memorystate.md` §1s). A native app would not be bound by that picker. Not verified on a physical
+iPhone.
+
 So on an iPhone the web app can never put a file on the stick by itself. That is not a
 gap we can code around; it is the reason a native app comes up at all.
 

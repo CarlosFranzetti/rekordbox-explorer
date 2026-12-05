@@ -807,7 +807,7 @@ and how far it was verified. Every route ends in **rekordbox XML**, never an `ex
   picked.
 - **Why it exists:** an iPhone cannot hand a page a drive (§1s) but can hand it four small files.
 - **Verified:** `from-files.test.ts` and `RecoverFromFilesDialog.test.tsx`, against the repo's
-  fixtures (including `engine-m.db`). Not on a physical phone.
+  fixtures (including `engine-m.db`, whose provenance is not recorded). Not on a physical phone.
 
 ### Page-scan salvage
 
