@@ -376,6 +376,15 @@ export async function attemptRecovery(root: FileSystemDirectoryHandle, options: 
       'Do not re-export to this drive until you have the playlists back — writing to it can overwrite ' +
         'what is left of the damaged database.'
     );
+    // rekordbox's own FAQ (onelibrary-7, "How can I ensure the tracks and
+    // playlists…"): 7.3.0 and later begins updating a device automatically
+    // when it is connected, and keeps what was there in DeviceLibBackupPreMerge.
+    advice.push(
+      'Before connecting this drive to rekordbox, copy its PIONEER/rekordbox folder somewhere safe. rekordbox 7.3 and ' +
+        'later starts updating a drive the moment it is connected. If that has already happened on a computer, rekordbox ' +
+        'kept the previous library files there, in a folder named DeviceLibBackupPreMerge inside its Pioneer/rekordbox6 ' +
+        'application-data folder — those files can be given to “Recover a damaged library”.'
+    );
     if (entries === 0) {
       advice.push('The playlists recovered are empty, so only the track list is usable.');
     }

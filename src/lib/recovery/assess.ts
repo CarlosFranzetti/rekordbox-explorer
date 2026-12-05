@@ -355,7 +355,8 @@ export function describeSidecar(name: string, bytes: number): string | null {
     if (bytes === 0) return null;
     return (
       `There is a ${Math.round(bytes / 1024)} KB write-ahead log beside this database that cannot be ` +
-      'replayed here, so recent changes may be missing. Ejecting the drive properly from rekordbox flushes it.'
+      'replayed here, so recent changes may be missing. Copy the library files somewhere safe before connecting the ' +
+      'drive to rekordbox: version 7.3 and later starts updating a drive as soon as it is connected.'
     );
   }
   return null;
