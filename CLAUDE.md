@@ -65,6 +65,8 @@ jsPDF · react-qr-code · Vitest. **No backend.**
 | `src/test/fixtures/real/` | A **real** rekordbox export (pyrekordbox, MIT). Read by `src/lib/real-export.test.ts`. See Fixtures below. |
 | `src/lib/usb/fs.ts` · `backup.ts` · `auto-backup.ts` · `recovery-note.ts` | On-drive backup vaults, restore, the "back up when opened?" decision, the note at the drive root |
 | `src/components/backup/BackupsDialog.tsx` | The Backups window — also reachable from the error screen when the library will not open |
+| `src/lib/usb/analysis.ts` | Optional cue archive in a backup: `analysis.zip` (ANLZ `.DAT` whole, `.EXT` cut to `PCO2`, 128 MB cap). Its header comment is the spec. |
+| `src/hooks/useMediaSession.ts` | Media keys, headset and lock screen via the Media Session API. Feature-tested; not verified on real hardware. |
 | `src/lib/zip.ts` | Stored-only ZIP writer for "Download as .zip" |
 | `src/test/fixtures/memory-fs.ts` | In-memory File System Access API with fault injection (full drive, unplugged, corrupt writes) |
 | `src/hooks/useRekordbox.ts` | Loading, File System Access API, state |
@@ -147,6 +149,12 @@ the app is lying to a DJ. Each rule below has a test in `backup.test.ts` / `auto
   (it must always be made) but never rotates either, and a restore that left a doubtful library
   on the drive, or replaced one, does not rotate.
 
+- **The cue archive (`analysis.zip`, setting `backupCues`, default OFF) is not part of the library.**
+  It is recorded in `backup.json` as `analysis` and **never in `files`**, so Restore can never write
+  it, and Restore does not put cues back. A failed archive **never fails** the library backup (the
+  reason is recorded and shown). The archive **never overrules the drive's analysis**: recovery reads
+  it only when the drive's own `USBANLZ` gave no cues or grids, and says the backup's date. Automatic
+  backups include it only when a snapshot is taken anyway. Same two vault folders, no new write location.
 - **Every copy is re-read and SHA-256 verified** before it counts; an unverified or partial
   snapshot is removed again. The manifest is a convenience — listing scans directories.
 - **Rotation deletes only after a new snapshot verifies**, never the one just made, never the
@@ -320,7 +328,7 @@ Keys come from what Apple Music, iTunes, QuickTime, Plex and Winamp share, with 
   hook throws at render; lint's missing-dependency warning invites exactly that. Move the
   declaration up.
 - **Keep `docs/SHORTCUTS.md` in step** with the table.
-- Not verified: Safari, Firefox, a Mac keyboard. No media keys, shuffle or repeat.
+- Not verified: Safari, Firefox, a Mac keyboard. Media keys are unverified on real hardware; no shuffle or repeat.
 
 ## XML relocation (`src/lib/xml-relocate.ts`)
 

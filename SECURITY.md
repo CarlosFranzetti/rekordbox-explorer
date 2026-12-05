@@ -106,7 +106,7 @@ not belong in the client bundle.
 **`main` opens drives `mode: 'read'` unless automatic backups are switched on**, in which case
 the picker asks for `readwrite` once. Otherwise it asks only when a button in Backups is pressed.
 `createWritable` is called in one file, `src/lib/usb/fs.ts`, and only by `src/lib/usb/backup.ts`:
-it writes inside `RBXPLORER_BACKUPS/`, `PIONEER/rekordbox/RBXPLORER_SAFETY/`, the recovery note
+it writes inside `RBXPLORER_BACKUPS/` and `PIONEER/rekordbox/RBXPLORER_SAFETY/` (library copies, and, if the setting is on, an `analysis.zip` per snapshot; a restore never writes it back), the recovery note
 at the drive root, and — on a confirmed restore — the library files of the chosen backup in
 `PIONEER/rekordbox/`: an explicit allow-list of `export.pdb`, `exportExt.pdb`, `exportLibrary.db`,
 `exportLibrary.db-wal` and `exportLibrary.db-shm`. It deletes only inside the two backup folders

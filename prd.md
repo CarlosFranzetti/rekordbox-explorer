@@ -81,7 +81,8 @@ re-export*, which needs the computer the library came from.
 | Volume and mute, remembered between visits | **shipped** (`useAudition`, `PlayerBar`) |
 | Shortcut keys (Space/K, N/P, arrows, J/L, M, /, G, ?) and a help sheet | **shipped** (`lib/shortcuts.ts`, `ShortcutsHelp.tsx`) — headless Chromium only |
 | Keyboard access: focus-trapped dialogs, focusable rows, Enter plays | **shipped** (`ui/modal.tsx`, `TrackTable`) |
-| Media keys / lock screen (`mediaSession`), shuffle, repeat, queue editing | **not built** |
+| Media keys, headset buttons, lock screen (`useMediaSession`) | **shipped** — not verified with real hardware, nor for Web Audio (AIFF/WAV) tracks |
+| Shuffle, repeat, queue editing | **not built** |
 | Audible output confirmed by ear | **not verified** — tests check that the engine reports playing |
 
 ### Job 4 — Recover a damaged library
@@ -114,7 +115,7 @@ physical iPhone or a physically damaged stick. Say "documented format", never "i
 | Backups window from the sidebar and from the error screen; "Download as .zip" | **shipped** (`BackupsDialog`, `zip.ts`) |
 | Plain-text note at the drive root | **shipped** (`recovery-note.ts`) |
 | Backups on Firefox, Safari, phones | Unavailable by design — those handles are read-only; the window says why |
-| Back up `USBANLZ` (cue points) with the library | **not built** — attempted, not merged |
+| Cue points and beat grids kept with a backup (`analysis.zip`, optional, off by default); never restored; recovery uses it only when the drive's own analysis has no cues | **shipped** (`lib/usb/analysis.ts`) — synthetic files only, **not verified** on a real stick |
 | Tried on a real USB stick on Windows and macOS | **not verified** (browser-checked against OPFS only) |
 
 ### Editor (`for-later`, parked)

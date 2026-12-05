@@ -417,3 +417,12 @@ See `CLAUDE.md` §Backups for the rules. The incident shape that motivated it: a
 the copy matches the source, and a zero-byte source matches perfectly. `library-health.ts` now judges
 the source; verdicts are written into `backup.json` as `health`; rotation, the ceiling and restore
 all consult it. Pinned by `library-safety.test.ts`.
+
+### Cue archive and media keys (2026-12-05)
+
+Two additions on `main`, both written up in `memorystate.md` §1ab and §1ac. The design choice worth
+keeping: the cue archive (`analysis.zip`) is recorded as `analysis` in `backup.json` and kept out of
+`files`, because Restore only walks `files` against its allow-list; putting it there would have made
+a restore able to write cues. Recovery trusts the drive's own analysis first and the archive only when
+that gave nothing. Neither feature has met real hardware or real cue-bearing files; media keys for
+Web Audio (AIFF/WAV) tracks are the browser's call and unverified.

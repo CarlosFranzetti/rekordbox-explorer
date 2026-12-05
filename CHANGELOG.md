@@ -11,6 +11,14 @@ audible output, and the shortcuts on Safari, Firefox and a Mac keyboard.
 
 - **Keyboard shortcuts** for the player and the list, with a `?` help sheet. [`docs/SHORTCUTS.md`](docs/SHORTCUTS.md)
 - **Volume control** and mute, remembered between visits. Hidden on a phone.
+- **Media keys**: title, artist, album and icon, play, pause, stop, next and previous, seek and
+  position are offered to the keyboard, headset and lock screen through the Media Session API.
+  Does nothing where the API is missing. Not verified with real hardware keys; whether keys reach
+  tracks decoded by the app (AIFF, WAV) is up to the browser.
+- **Cue points in backups** (optional, off by default): `analysis.zip` beside each backup holds
+  every `ANLZ0000.DAT` and the cue sections of every `ANLZ0000.EXT`. Restore never writes it;
+  recovery reads cues from it only when the drive's own analysis files gave none. Tested with
+  synthetic files only.
 - **Keyboard access**: rows are focusable and Enter plays; the tool windows share one dialog that
   traps focus, closes on Escape and returns focus.
 - **Backup safety**: every backup is judged, not just copied. A doubtful library is kept as

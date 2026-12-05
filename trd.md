@@ -60,6 +60,8 @@ imports below `hooks/`. No `DataView` above `lib/`.
 | `lib/device-registry.ts` | IndexedDB index of drives, cross-drive search, advice. |
 | `lib/export/exporters.ts` | CSV / M3U8 / TXT / JSON / rekordbox XML. Pure strings. |
 | `lib/pdf-export.ts` | PDF (lazy-loaded jsPDF) and print. |
+| `lib/usb/analysis.ts` | Cue archive: walks `PIONEER/USBANLZ`, keeps `.DAT` whole and `.EXT` as `PCO2` only, stored-only ZIP at original paths, 128 MB cap, never throws. |
+| `hooks/useMediaSession.ts` | Media Session API: metadata, transport and seek handlers, position state. Feature-tested; handlers in a ref. |
 | `lib/zip.ts` | Store-only ZIP writer for backup archives. |
 | `lib/audio/formats.ts` | Runtime codec probe → `native` \| `decode` \| `unsupported`. Cached per extension. |
 | `lib/audio/aiff.ts` · `wav.ts` | Hand-written PCM decoders. No audio dependency in the tree. |
@@ -112,11 +114,18 @@ and points at the on-drive `.txt`.
       exportLibrary.db                        ← `main`, format version 2, when the drive has it,
       exportLibrary.db-wal / -shm             ←   with its `-wal`/`-shm`: a set, never separately
       backup.json                             ← self-describing: sizes + SHA-256
+      analysis.zip                            ← optional (`backupCues`): ANLZ .DAT whole, .EXT cut to PCO2;
+                                              ←   recorded as `analysis`, NOT in `files`, never restored
   PIONEER/rekordbox/
     export.pdb                                ← the live library
     RBXPLORER_SAFETY/                         ← vault 2 (different tree)
       …same snapshots…
 ```
+
+The optional `analysis.zip` is verified (re-read, hashed) like any copy, but it is recorded under
+`analysis` in `backup.json`, deliberately not in `files`, so restore (which only walks the
+allow-list) cannot write it. Its failure is recorded and shown and never fails the library backup;
+recovery reads it only when the drive's own analysis files gave no cues or grids.
 
 Four rules this layout encodes:
 

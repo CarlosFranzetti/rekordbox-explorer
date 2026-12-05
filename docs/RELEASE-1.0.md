@@ -17,12 +17,14 @@ of any stick you care about. Write down device, OS and browser versions next to 
 | 5 | **Audible output** | With speakers or headphones: on a computer in Chrome, play one MP3, one AIFF, one 24-bit WAV and one FLAC from a stick. Repeat the MP3 and AIFF in Firefox or Safari. Move the volume slider, press M, seek with the arrow keys. | You hear each file, at the right speed and pitch, with no loud hum or click at the start (a DC offset sounds like a thump). Volume and mute change what you hear. |
 | 6 | **Shortcut keys on Safari, Firefox and a Mac keyboard** | Load a library in Safari and Firefox on a Mac. Press `?` and try each key on the sheet: Space, K, N, P, ←/→, Shift+←/→, J, L, 0, ⌘↑/⌘↓, M, ⌘., ⌘F, /, ⌘L, G. Then type a space in the search field. | Each key does what the sheet says, or the browser visibly keeps it (⌘L, ⌘←/→) and its fallback (G, N, P) works. Typing in the search field never starts playback. Write down any key that fails; the sheet must not list a key that does nothing. |
 | 7 | **Backups and restore on a real stick** | In Chrome on Windows, then on macOS, open a stick (FAT32 or exFAT). *Backups* → *Back up now*. Eject safely, reinsert, open again. Rename the live `export.pdb` to `export.pdb.bak`, reopen, and restore the backup from *Backups*. | The backup lists as checked; the stick carries `RBXPLORER_BACKUPS/` and `PIONEER/rekordbox/RBXPLORER_SAFETY/`; after restore the library opens with every playlist, and the stick still loads on a player or in rekordbox. No permission prompt is left unexplained. |
+| 8 | **Media keys on real hardware** | In Chrome on a computer, play an MP3, then an AIFF from a stick. Press the keyboard's play/pause, next, previous and stop keys; use a Bluetooth headset's buttons and the browser's media panel; on a phone, the lock screen. | Title and artist show in the panel; keys act on the track for the MP3. Write down separately whether they also work for the AIFF (Web Audio). If a key does nothing, say so in `docs/SHORTCUTS.md`. |
+| 9 | **A backup with cues, then recovery, on a real stick** | In Chrome, on a stick exported by rekordbox with hot cues, turn on *Keep cue points and beat grids with each backup* and *Back up now*; check `analysis.zip` sits in both backup folders. On a copy of the stick, delete `PIONEER/USBANLZ`, then *Search this drive for another copy* and import the XML. | The summary names the backup's date; at least three tracks show their hot cues at the right times after import. Confirm Restore did not write `analysis.zip` or any cue file back. If no cues arrive, the app must stop claiming them. |
 
 ## Not part of this checklist
 
 - **The editor on `for-later`.** It was rolled back from production and the cause was never
   diagnosed. It does not ship in 1.0; it needs roadmap P0 first.
-- Anything not yet built (media keys, shuffle and repeat, the recovery routes awaiting a decision).
+- Anything not yet built (shuffle and repeat, the recovery routes awaiting a decision).
   See `roadmap.md`.
 
 ## After 1.0 passes

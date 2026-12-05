@@ -84,8 +84,10 @@ Where that left a tie or a gap:
 
 - **Winamp's `Z X C V B` row.** Single letters with no counterpart in any other player.
 - **Bare `↑` / `↓` for volume.** They move the list selection.
-- **Media keys and `navigator.mediaSession`.** Not implemented. Plex's desktop list is media keys
-  only, so there was nothing to copy; lock-screen and headphone-button control is on the roadmap.
+- **Media keys are not in the key table** because they are not page keys: `useMediaSession` hands
+  the browser the metadata and the play, pause, stop, next, previous and seek actions, and the browser
+  decides whether keys, headset buttons or a lock screen use them. Plex's desktop list is media keys only,
+  so there was nothing to copy.
 - **Shuffle and repeat keys.** The features do not exist.
 - **Taking `Ctrl`/`⌘` + `W`, `T`, `N`, `R` or function keys.** The browser owns them.
 
@@ -95,7 +97,9 @@ Where that left a tie or a gap:
   near the screen, so the browser's find cannot see the library. The search box can.
 - **`Ctrl`/`⌘`+`L` and `⌘`+`←`/`→` may be kept by the browser** (address bar, history). The
   page cannot always override that. `G`, `N` and `P` always work.
-- **No media keys**, no shuffle or repeat, no queue editing.
+- **Media keys** are wired (Media Session API; seek step 10 s) but **not verified with real hardware**. Whether
+  they reach a track the app decodes itself (AIFF, WAV) rather than an `<audio>` element is up to the browser.
+- No shuffle or repeat, no queue editing.
 
 ## What was and was not checked
 
