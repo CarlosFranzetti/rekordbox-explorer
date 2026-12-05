@@ -1,16 +1,33 @@
 import { useEffect } from 'react';
-import { FolderOpen, HardDrive, Usb, AlertCircle, Loader2, FileUp, CheckCircle, XCircle, Info } from 'lucide-react';
+import type { ReactNode } from 'react';
+import {
+  AlertCircle,
+  ArrowRightLeft,
+  CheckCircle,
+  FileUp,
+  FolderOpen,
+  HardDrive,
+  Info,
+  LifeBuoy,
+  Loader2,
+  Music,
+  Usb,
+  XCircle,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import type { USBStatus, DriveReport } from '@/types/rekordbox';
 import { isFileSystemAccessSupported } from '@/hooks/useRekordbox';
+import { useSettings } from '@/hooks/useSettings';
 import { DonateSection } from '@/components/DonateSection';
 import { isDirectoryInputSupported } from '@/lib/virtual-fs';
 import { AUDIO_ACCEPT } from '@/lib/audio/loose';
 import { picksAreCopied } from '@/lib/device';
+import { cn } from '@/lib/utils';
 import { RelocateXmlDialog } from '@/components/RelocateXmlDialog';
 import { RecoverFromFilesDialog } from '@/components/RecoverFromFilesDialog';
 import { BackupsDialog } from '@/components/backup/BackupsDialog';
+import { AltRow, JobRow, ON_PRIMARY, PathCode } from '@/components/landing/JobRow';
+import { DialogRow } from '@/components/landing/DialogRow';
 
 interface LandingScreenProps {
   status: USBStatus;
@@ -128,7 +145,57 @@ export function CompatibilityInfo({ drive }: { drive: DriveReport }) {
   );
 }
 
+
+/** PIONEER › rekordbox › export.pdb, wrapping between folders on a narrow phone. */
+function LibraryPath() {
+  return (
+    <>
+      <PathCode>PIONEER</PathCode> › <PathCode>rekordbox</PathCode> › <PathCode>export.pdb</PathCode>
+    </>
+  );
+}
+
+function GroupLabel({ children }: { children: ReactNode }) {
+  return <h2 className="px-1 pb-0.5 pt-4 text-xs font-semibold tracking-wide text-foreground/70">{children}</h2>;
+}
+
+/** A message box for a status that stopped the library opening. */
+function Notice({
+  tone,
+  title,
+  children,
+}: {
+  tone: 'warning' | 'destructive';
+  title: string;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      role="alert"
+      className={cn(
+        'flex items-start gap-3 rounded-xl border p-4',
+        tone === 'warning' ? 'border-warning/40 bg-warning/10' : 'border-destructive/50 bg-destructive/10'
+      )}
+    >
+      <AlertCircle
+        aria-hidden="true"
+        className={cn('mt-0.5 h-5 w-5 shrink-0', tone === 'warning' ? 'text-warning' : 'text-destructive')}
+      />
+      <div className="min-w-0">
+        <p className="font-semibold text-foreground">{title}</p>
+        <div className="mt-1 break-words text-sm text-foreground/80">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+const BIG_BUTTON = 'min-h-11 w-full gap-2 motion-reduce:transition-none';
+
 export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onSelectFile, fileInputRef, onFileInput, folderInputRef, onFolderInput, onBrowseFolder, onBrowseCurrentFolder, browseFilesInputRef, onBrowseFilesInput, rootHandle, onReloadLibrary, onBrowseWholeFolder, picking, onStopWaiting }: LandingScreenProps) {
+  // The DJ's chosen theme, on this screen too. Until now only the library view
+  // applied it, so the opening screen was always the default dark.
+  useSettings();
+
   const supportsFileSystemAccess = isFileSystemAccessSupported();
   // Firefox and desktop Safari: no directory picker, but a directory input.
   const canPickFolder = !supportsFileSystemAccess && isDirectoryInputSupported() && !!folderInputRef;
@@ -137,6 +204,9 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
   const phone = picksAreCopied();
   const supportsFolderInput = canPickFolder && !phone;
   const waiting = status.type === 'idle' && !!picking;
+  const idle = status.type === 'idle' && !waiting;
+  const helpOffered = !waiting && (status.type === 'idle' || status.type === 'error' || status.type === 'invalid');
+  const broken = status.type === 'error';
 
   // The browser says nothing between the tap and its answer. `cancel` is the
   // only word it sends when the picker is dismissed, and React does not wire
@@ -150,8 +220,43 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
     return () => inputs.forEach((el) => el.removeEventListener('cancel', onStopWaiting));
   }, [fileInputRef, folderInputRef, browseFilesInputRef, onStopWaiting]);
 
+  const recoverRow = (
+    <DialogRow
+      tone={broken ? 'urgent' : 'quiet'}
+      icon={<LifeBuoy />}
+      title="My USB is broken"
+      description="Get the library back as a rekordbox XML. The USB is not changed."
+      dialog={<RecoverFromFilesDialog />}
+    />
+  );
+  const relocateRow = (
+    <DialogRow
+      icon={<ArrowRightLeft />}
+      title="I moved my music"
+      description="Point a rekordbox XML at the new drive or folder."
+      dialog={<RelocateXmlDialog />}
+    />
+  );
+
+  // A library that will not open is exactly when a backup on the drive matters.
+  const backups = rootHandle && (status.type === 'error' || status.type === 'partial') && (
+    <div className="rounded-xl border border-border bg-card p-3 text-sm">
+      <p className="text-foreground/80">
+        If a backup made by this app is on the drive, you can put it back. Nothing is
+        replaced until you confirm.
+      </p>
+      <div className="mt-2">
+        <BackupsDialog
+          root={rootHandle}
+          onRestored={onReloadLibrary}
+          triggerClassName="border border-border"
+        />
+      </div>
+    </div>
+  );
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background p-4">
+    <div className="min-h-screen bg-background">
       {/* Hidden file input for Safari/iOS fallback */}
       {fileInputRef && onFileInput && (
         <input
@@ -187,23 +292,23 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
           className="hidden"
         />
       )}
-      
-      <Card className="w-full max-w-md animate-fade-in border-border bg-card">
-        <CardHeader className="text-center">
-          <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-primary/10">
-            <HardDrive className="h-8 w-8 text-primary" />
+
+      <main className="mx-auto flex min-h-screen w-full max-w-[540px] flex-col px-4 pb-6 pt-6 animate-fade-in motion-reduce:animate-none sm:justify-center sm:py-12">
+        <header>
+          <div className="flex items-center gap-3">
+            {/* Decorative: the name beside it says what it is. */}
+            <img src="/favicon.svg" alt="" width={40} height={40} className="h-10 w-10 shrink-0" />
+            <h1 className="text-xl font-bold text-foreground">Rekordbox Explorer</h1>
           </div>
-          <CardTitle className="text-2xl font-bold text-foreground">
-            Rekordbox Explorer
-          </CardTitle>
-          <CardDescription className="text-muted-foreground">
-            Browse your Rekordbox USB library without loading the full app
-          </CardDescription>
-        </CardHeader>
-        
-        <CardContent className="space-y-4">
+          <p className="mt-3 text-[15px] leading-relaxed text-foreground/75">
+            Look through a rekordbox USB and play its tracks, in this browser. Nothing is
+            installed or uploaded.
+          </p>
+        </header>
+
+        <div className="mt-5 flex flex-col gap-2">
           {waiting && (
-            <div role="status" className="space-y-3 rounded-lg border border-primary/40 bg-primary/10 p-4">
+            <div role="status" className="space-y-3 rounded-xl border border-primary/50 bg-primary/10 p-4">
               <div className="flex items-center gap-3">
                 <Loader2 className="h-5 w-5 shrink-0 animate-spin text-primary" />
                 <p className="font-medium text-foreground">
@@ -213,7 +318,7 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
                 </p>
               </div>
               {phone ? (
-                <p className="text-sm text-muted-foreground">
+                <p className="text-sm text-foreground/80">
                   Your phone copies each file you choose before this page is allowed to read it.
                   {picking === 'folder'
                     ? ' A whole USB drive is every track on it, so this can take many minutes and may never finish. Nothing is wrong with your drive, and nothing on it is being changed.'
@@ -222,7 +327,7 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
                       : ' The library file is small, so this should take a moment.'}
                 </p>
               ) : (
-                <p className="text-sm text-muted-foreground">
+                <p className="text-sm text-foreground/80">
                   Choose it in the window your browser opened. A large drive can take a little while
                   to list. Nothing on your drive is being changed.
                 </p>
@@ -232,276 +337,208 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
                   Quicker: stop, then open the library file on its own, or pick a few tracks.
                 </p>
               )}
-              <Button variant="outline" className="w-full" onClick={onStopWaiting}>
+              <Button variant="outline" className={BIG_BUTTON} onClick={onStopWaiting}>
                 Stop waiting and choose something else
               </Button>
             </div>
           )}
 
-          {!waiting && status.type === 'idle' && phone && onSelectFile && (
-            <div className="space-y-3">
-              <Button
+          {/* A phone: the library file on its own first, the whole drive only on purpose. */}
+          {idle && phone && onSelectFile && (
+            <>
+              <JobRow
+                tone="primary"
+                icon={<Usb />}
+                title="Open my rekordbox USB"
+                description={
+                  <>
+                    Pick <LibraryPath />. Add tracks to listen.
+                  </>
+                }
                 onClick={onSelectFile}
-                className="w-full gap-2 bg-primary text-primary-foreground hover:bg-primary/90"
-                size="lg"
-              >
-                <FileUp className="h-5 w-5" />
-                Open my library
-              </Button>
-              <p className="text-sm text-muted-foreground">
-                On your USB choose{' '}
-                <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">PIONEER</code>, then{' '}
-                <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">rekordbox</code>, then{' '}
-                <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">export.pdb</code>. It is
-                small and opens at once. To listen, tap a track and add its file.
-              </p>
-              {onBrowseFolder && (
-                <>
-                  <Button onClick={onBrowseFolder} variant="outline" className="w-full gap-2">
-                    <FolderOpen className="h-4 w-4" />
-                    Play some tracks
-                  </Button>
-                  <p className="text-sm text-muted-foreground">
-                    No rekordbox needed. Pick a few tracks from anywhere and listen.
-                  </p>
-                </>
-              )}
+              />
               {canPickFolder && (
-                <p className="text-xs text-muted-foreground">
-                  A phone copies every file it is given, so a whole drive is slow here and can stall.{' '}
-                  <button type="button" onClick={onSelectFolder} className="text-primary underline-offset-2 hover:underline">
-                    Open the whole USB anyway
-                  </button>
-                  {onBrowseWholeFolder && (
-                    <>
-                      {' '}or{' '}
-                      <button type="button" onClick={onBrowseWholeFolder} className="text-primary underline-offset-2 hover:underline">
-                        play a whole folder
-                      </button>
-                    </>
-                  )}
-                  .
+                <AltRow icon={<HardDrive />} label="Whole drive instead" note="slow on phones" onClick={onSelectFolder} />
+              )}
+              {onBrowseFolder && (
+                <JobRow
+                  icon={<Music />}
+                  title="Just play some files"
+                  description="Pick a few tracks. No rekordbox needed."
+                  onClick={onBrowseFolder}
+                />
+              )}
+              {canPickFolder && onBrowseWholeFolder && (
+                <AltRow
+                  icon={<FolderOpen />}
+                  label="A whole folder instead"
+                  note="slow on phones"
+                  onClick={onBrowseWholeFolder}
+                />
+              )}
+            </>
+          )}
+
+          {/* A computer that can open the whole drive: library and music together. */}
+          {idle && !phone && (supportsFileSystemAccess || supportsFolderInput) && (
+            <>
+              <JobRow
+                tone="primary"
+                icon={<Usb />}
+                title="Open my rekordbox USB"
+                description="Choose the drive once. The library and the music open together."
+                onClick={onSelectFolder}
+              />
+              {supportsFolderInput && (
+                /* Firefox and Safari word this as an upload. It is not one, and
+                   a DJ about to hand over a whole stick deserves to know that. */
+                <p className="flex items-start gap-2 rounded-lg border border-primary/30 px-3 py-2 text-xs leading-relaxed text-foreground/80">
+                  <Info aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
+                  <span>
+                    Your browser may ask whether to &ldquo;upload&rdquo; the folder. Nothing is
+                    uploaded &mdash; that is its word for letting this page read the files, and they
+                    never leave your device.
+                  </span>
                 </p>
               )}
-            </div>
-          )}
-
-          {!waiting && status.type === 'idle' && !phone && (supportsFileSystemAccess || supportsFolderInput) && (
-            <p className="text-sm text-muted-foreground">
-              Choose your USB drive once. We automatically open
-              {' '}<code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">PIONEER/rekordbox/export.pdb</code>
-              {' '}and use the same drive for playback. No need to find the database or add songs individually.
-            </p>
-          )}
-
-          {!waiting && status.type === 'idle' && supportsFileSystemAccess && (
-            <Button 
-              onClick={onSelectFolder} 
-              className="w-full gap-2 bg-primary text-primary-foreground hover:bg-primary/90"
-              size="lg"
-            >
-              <Usb className="h-5 w-5" />
-              Open USB library & music
-            </Button>
-          )}
-
-          {!waiting && status.type === 'idle' && supportsFolderInput && (
-            <div className="space-y-3">
-              <Button
-                onClick={onSelectFolder}
-                className="w-full gap-2 bg-primary text-primary-foreground hover:bg-primary/90"
-                size="lg"
-              >
-                <Usb className="h-5 w-5" />
-                Open USB library & music
-              </Button>
-              {/* Firefox and Safari word this as an upload. It is not one, and
-                  a DJ about to hand over a whole stick deserves to know that. */}
-              <p className="text-xs text-muted-foreground">
-                Your browser may ask whether to &ldquo;upload&rdquo; the folder. Nothing is
-                uploaded &mdash; that is its word for letting this page read the files, and they
-                never leave your device.
-              </p>
               {onSelectFile && (
-                <Button onClick={onSelectFile} variant="outline" className="w-full gap-2">
-                  <FileUp className="h-4 w-4" />
-                  Browse only: open export.pdb
-                </Button>
+                <AltRow icon={<FileUp />} label="Library file only" note="export.pdb, without the music" onClick={onSelectFile} />
               )}
-            </div>
+            </>
           )}
 
-          {!waiting && status.type === 'idle' && !phone && !supportsFileSystemAccess && !supportsFolderInput && onSelectFile && (
-            <div className="space-y-3">
-              <div className="flex items-start gap-3 rounded-lg border border-warning/30 bg-warning/10 p-3">
-                <AlertCircle className="mt-0.5 h-5 w-5 flex-shrink-0 text-warning" />
-                <div className="text-sm text-muted-foreground">
-                  <p className="mb-1">This browser cannot open a whole folder, so pick the library file on its own.</p>
-                  <p>In the Files app, open your USB, go to <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">PIONEER/rekordbox/</code> and choose <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">export.pdb</code>. You can add the music afterwards to listen to it.</p>
-                </div>
-              </div>
-              <Button 
-                onClick={onSelectFile} 
-                className="w-full gap-2 bg-primary text-primary-foreground hover:bg-primary/90"
-                size="lg"
-              >
-                <FileUp className="h-5 w-5" />
-                Select export.pdb File
-              </Button>
-            </div>
-          )}
-
-          {!waiting && status.type === 'idle' && !phone && onBrowseFolder && (
-            <div className="space-y-1">
-              <Button onClick={onBrowseFolder} variant="outline" className="w-full gap-2">
-                <FolderOpen className="h-4 w-4" />
-                Browse and play any music folder
-              </Button>
-              <p className="text-center text-xs text-muted-foreground">
-                No rekordbox needed. Pick a folder, or a few tracks, and listen.
+          {/* No way to open a folder at all: the library file on its own. */}
+          {idle && !phone && !supportsFileSystemAccess && !supportsFolderInput && onSelectFile && (
+            <>
+              <JobRow
+                tone="primary"
+                icon={<FileUp />}
+                title="Open my rekordbox USB"
+                description={
+                  <>
+                    Pick <LibraryPath />. Add the music after.
+                  </>
+                }
+                onClick={onSelectFile}
+              />
+              <p className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs leading-relaxed text-foreground/80">
+                <AlertCircle aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" />
+                <span>
+                  This browser cannot open a whole folder, so pick the library file on its own. In
+                  the Files app, open your USB, go to <PathCode>PIONEER/rekordbox/</PathCode> and
+                  choose <PathCode>export.pdb</PathCode>. You can add the music afterwards to listen
+                  to it.
+                </span>
               </p>
-            </div>
+            </>
+          )}
+
+          {idle && !phone && onBrowseFolder && (
+            <JobRow
+              icon={<Music />}
+              title="Just play some files"
+              description="Pick a folder or a few tracks. No rekordbox needed."
+              onClick={onBrowseFolder}
+            />
           )}
 
           {status.type === 'loading' && (
-            <div className="flex flex-col items-center gap-3 py-4">
+            <div role="status" className="flex flex-col items-center gap-3 rounded-xl border border-border bg-card py-8">
               <Loader2 className="h-8 w-8 animate-spin text-primary" />
-              <p className="text-muted-foreground">Scanning for Rekordbox database...</p>
+              <p className="text-foreground/80">Looking for the rekordbox library&hellip;</p>
             </div>
           )}
 
           {status.type === 'partial' && (
-            <div className="space-y-4">
-              <div className="flex items-start gap-3 rounded-lg border border-warning/30 bg-warning/10 p-4">
-                <AlertCircle className="mt-0.5 h-5 w-5 flex-shrink-0 text-warning" />
-                <div>
-                  <p className="font-medium text-foreground">Partial Structure Found</p>
-                  <p className="mt-1 text-sm text-muted-foreground">{status.message}</p>
-                </div>
-              </div>
-              
+            <>
+              <Notice tone="warning" title="Only part of a library was found">
+                {status.message}
+              </Notice>
+
               {status.drive && <CompatibilityInfo drive={status.drive} />}
 
-              <div className="flex gap-2">
-                <Button 
-                  onClick={onFullScan} 
-                  variant="default"
-                  className="flex-1"
-                >
-                  Full Scan
+              <div className="mt-2 flex gap-2">
+                <Button onClick={onFullScan} className={cn(BIG_BUTTON, 'flex-1', ON_PRIMARY)}>
+                  Full scan
                 </Button>
-                <Button 
-                  onClick={onReset} 
-                  variant="outline"
-                  className="flex-1"
-                >
-                  Choose Another
+                <Button onClick={onReset} variant="outline" className={cn(BIG_BUTTON, 'flex-1')}>
+                  Choose another
                 </Button>
               </div>
-            </div>
+              {backups}
+            </>
           )}
 
           {status.type === 'invalid' && (
-            <div className="space-y-4">
-              <div className="flex items-start gap-3 rounded-lg border border-destructive/30 bg-destructive/10 p-4">
-                <AlertCircle className="mt-0.5 h-5 w-5 flex-shrink-0 text-destructive" />
-                <div>
-                  <p className="font-medium text-foreground">Not a Rekordbox USB</p>
-                  <p className="mt-1 text-sm text-muted-foreground">{status.message}</p>
-                </div>
-              </div>
+            <>
+              <Notice tone="destructive" title="Not a Rekordbox USB">
+                {status.message}
+              </Notice>
               {onBrowseCurrentFolder && (
-                <Button onClick={onBrowseCurrentFolder} className="w-full gap-2">
+                <Button onClick={onBrowseCurrentFolder} className={cn(BIG_BUTTON, 'mt-2', ON_PRIMARY)}>
                   <FolderOpen className="h-4 w-4" />
                   Browse and play these files anyway
                 </Button>
               )}
-              <Button 
-                onClick={onReset} 
-                variant="outline"
-                className="w-full"
-              >
-                Choose Another Folder
+              <Button onClick={onReset} variant="outline" className={BIG_BUTTON}>
+                Choose another folder
               </Button>
-            </div>
+            </>
           )}
 
-          {status.type === 'error' && (
-            <div className="space-y-4">
-              <div className="flex items-start gap-3 rounded-lg border border-destructive/30 bg-destructive/10 p-4">
-                <AlertCircle className="mt-0.5 h-5 w-5 flex-shrink-0 text-destructive" />
-                <div>
-                  <p className="font-medium text-foreground">Error</p>
-                  <p className="mt-1 text-sm text-muted-foreground">{status.message}</p>
-                </div>
-              </div>
-              {/* Show file picker on Safari/unsupported browsers instead of Try Again */}
+          {/* The message has just told the DJ the library did not open, so the
+              way to get it back comes first, before trying again. */}
+          {broken && (
+            <>
+              <Notice tone="destructive" title="The library did not open">
+                {status.message}
+              </Notice>
+              <GroupLabel>If something went wrong</GroupLabel>
+              {recoverRow}
+              {backups}
+              {/* Show file picker on Safari/unsupported browsers instead of Try again */}
               {!supportsFileSystemAccess && onSelectFile ? (
-                <Button 
-                  onClick={onSelectFile} 
-                  className="w-full gap-2 bg-primary text-primary-foreground hover:bg-primary/90"
-                  size="lg"
-                >
-                  <FileUp className="h-5 w-5" />
-                  Select export.pdb File
+                <Button onClick={onSelectFile} variant="outline" className={BIG_BUTTON}>
+                  <FileUp className="h-4 w-4" />
+                  Choose the library file again
                 </Button>
               ) : (
-                <Button 
-                  onClick={onReset} 
-                  variant="outline"
-                  className="w-full"
-                >
-                  Try Again
+                <Button onClick={onReset} variant="outline" className={BIG_BUTTON}>
+                  Try again
                 </Button>
               )}
-            </div>
+              {relocateRow}
+            </>
           )}
-          
-          {/* Also show compatibility info if status is valid (though this component usually unmounts when valid, 
-              but in case we want to show it before transitioning or in a dialog, it's good to have. 
-              However, the app likely switches to the main view immediately. 
-              We might want to add a way to view this info in the main app later.) */}
 
-          <p className="text-center text-xs text-muted-foreground">
-            Looks for <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">PIONEER/rekordbox/export.pdb</code>
+          {helpOffered && !broken && (
+            <>
+              <GroupLabel>If something went wrong</GroupLabel>
+              {recoverRow}
+              {relocateRow}
+            </>
+          )}
+        </div>
+
+        <footer className="mt-auto space-y-4 pt-8 text-center text-xs text-foreground/70">
+          <p>
+            Looks for <PathCode>PIONEER/rekordbox/export.pdb</PathCode> on the drive.
           </p>
-
-          {(status.type === 'idle' || status.type === 'error' || status.type === 'invalid') && <RelocateXmlDialog />}
-          {(status.type === 'idle' || status.type === 'error' || status.type === 'invalid') && <RecoverFromFilesDialog />}
-
-          {/* A library that will not open is exactly when a backup on the drive matters. */}
-          {rootHandle && (status.type === 'error' || status.type === 'partial') && (
-            <div className="rounded-lg border bg-card p-3 text-sm">
-              <p className="text-muted-foreground">
-                If a backup made by this app is on the drive, you can put it back. Nothing is
-                replaced until you confirm.
-              </p>
-              <div className="mt-2">
-                <BackupsDialog
-                  root={rootHandle}
-                  onRestored={onReloadLibrary}
-                  triggerClassName="border border-border"
-                />
-              </div>
-            </div>
-          )}
-
           {/* The people using this are the test team. Ask them, where they are. */}
-          <p className="text-center text-xs text-muted-foreground">
+          <p>
             This is a beta, and it gets better from what you tell us.{' '}
             <a
               href="https://github.com/CarlosFranzetti/rekordbox-explorer/issues/new/choose"
               target="_blank"
               rel="noopener noreferrer"
-              className="text-primary underline-offset-2 hover:underline"
+              className="inline-block py-1 font-medium text-foreground underline decoration-primary underline-offset-2 hover:decoration-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               Report a problem or ask for a feature
             </a>
           </p>
-
           <DonateSection />
-        </CardContent>
-      </Card>
+        </footer>
+      </main>
     </div>
   );
 }
