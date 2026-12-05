@@ -8,7 +8,7 @@ behind it — what was tried before it worked, the exact failure shape of the dr
 recovered, the beliefs that turned out wrong — lives in [`memory.md`](memory.md). Read that
 when something here looks arbitrary and you want to know why.
 
-**Updated:** 2026-12-05 · **Live version:** 0.2.x (viewer) · **Parked version:** 0.3.0 (editor)
+**Updated:** 2026-12-05 (evening) · **Live version:** b0.9 — `0.9.0-beta`, the viewer ("beta 0.9", nearing 1.0; 1.0 is gated on the not-verified list in §1x–§1aa, not on more features) · **Parked version:** 0.3.0 (editor)
 
 ---
 
@@ -17,14 +17,15 @@ when something here looks arbitrary and you want to know why.
 | | |
 |---|---|
 | **Production** | `rekordbox-explorer.vercel.app` — the **viewer**, current with `main`. The Instant-Rollback pin is gone; pushes auto-promote again. |
-| **`main`** | The stable viewer, plus everything added since the rollback: drive compatibility check, OneLibrary reading, USB recovery, audition player, on-drive backups and restore, and (2026-12-05) the recovery routes of §1u |
+| **`main`** | The stable viewer, plus everything added since the rollback: drive compatibility check, OneLibrary reading, USB recovery, audition player, on-drive backups and restore, and (2026-12-05) the recovery routes of §1u, and (evening) shortcut keys (§1x), volume (§1y), backup safety (§1z), keyboard access (§1aa) |
 | **`for-later`** | The full playlist-**editor** release, parked and unmerged, kept in step with every `main` feature above |
 | **PR #9** | Merged, then rolled back. History intact. |
 
-`main` passes its suite: 579 tests in 53 files, from an actual `npx vitest run` on `bedeb85` (plus
-documentation only) on 2026-12-05 (`npm test` is the authority; a number here goes stale within a
-day). One of four runs that day showed a single failing test that did not reproduce in the next two;
-which test was not captured — treat the suite as possibly timing-sensitive under load.
+`main` passes its suite: **695 tests in 60 files**, build clean, as stated in the evening brief of
+2026-12-05 (`npm test` is the authority; a number here goes stale within a day; this documentation
+pass did not re-run it). Earlier that day it was 579 in 53 files on `bedeb85`, and one of four runs
+showed a single failing test that did not reproduce in the next two; which test was not captured —
+treat the suite as possibly timing-sensitive under load.
 `for-later` was recorded at 276 and was **not** re-run on 2026-12-05. A push to `main` reaches
 production only if it passes `tsc` as well as the tests — see §1w.
 
@@ -983,6 +984,132 @@ first.
   cannot show this: an interruption killed three agents mid-task with unpushed work, which was
   saved afterwards from their worktrees. Rule: push work-in-progress to a `wip/` branch early and
   often. A worktree is not a backup.
+
+## 1x. Shortcut keys (`main`, 2026-12-05, b0.9)
+
+`src/lib/shortcuts.ts` (the table and `actionFor`/`shouldIgnore`), `src/hooks/usePlayerShortcuts.ts`
+(one window listener), `src/components/ShortcutsHelp.tsx` (the `?` sheet), wired in `LibraryView.tsx`.
+Tests: `src/lib/shortcuts.test.ts`.
+
+**The decision.** Use the keys a DJ already has in their hands from Apple Music, iTunes, QuickTime,
+Plex and Winamp, and let the web players break ties (YouTube: K, J/L, M, /, ?). Space = play/pause is
+3 of 5 players; Enter plays the selection is 3 of 5; Ctrl/Cmd+arrows for track and volume, Ctrl/Cmd+L
+reveal, Ctrl/Cmd+F search and Ctrl/Cmd+. stop are Apple Music and iTunes. Winamp's Z X C V B row was
+not adopted (single letters with no counterpart elsewhere). Plex desktop documents media keys only.
+Sources: the Apple support pages for Music (Mac, Windows), iTunes and QuickTime Player; Plex's
+configuration article; YouTube's keyboard-shortcuts help page. Winamp came from a fan site —
+**unverified**. VLC, Spotify and foobar2000 were not checked.
+
+The keys: Space or K play/pause; Ctrl/Cmd+Right/Left or N/P next/previous; Right/Left seek 5 s;
+Shift+Right/Left or L/J seek 30 s; 0 restart; Ctrl/Cmd+Up/Down volume; M mute; Ctrl/Cmd+. stop;
+Ctrl/Cmd+F or / search; Ctrl/Cmd+L or G go to the playing track; ? the sheet. In the list: Up/Down,
+Enter, PageUp/PageDown, Home/End, Esc.
+
+**The tie-break rule.** Where the five players agree, take the majority. Where they split, the web
+players (YouTube, which every DJ's browser has used) break the tie. Two things outrank both: a key the
+list needs, and a key the browser owns (below). Plain letters are always a *second* way to the same action, so a browser that keeps a modified key
+for itself still has a route (G, N, P, K, J, L, /).
+
+**Why Up/Down stay with the list.** QuickTime and Winamp use bare Up/Down for volume (the `shortcuts.ts` header comment also names
+Plex; the Plex page read only documents media keys, so treat that as unconfirmed). But a track list that cannot be moved through with the arrow keys is not a list. So the list takes
+bare Up/Down and volume takes Apple's modified arrows (Ctrl/Cmd+Up/Down). **Space is never bound on a
+row**: it belongs to the player everywhere, and Enter plays the row. (`TrackTable.tsx` handles Enter
+only; an older comment there still said "Enter and Space play" — the code is right, see the note
+below.)
+
+**Why Ctrl/Cmd+F is taken, and nothing else of the browser's.** `TrackTable` draws only the rows near
+the screen (§1o). The browser's find cannot see the rows that are not drawn, so Ctrl/Cmd+F opening it
+would find nothing and look broken. The app's search box can see them. It is the one browser key
+taken, on purpose; `preventDefault` stops the find bar. Every other Ctrl/Cmd combination (W, T, N,
+R, the function keys) returns `null` from `actionFor` and is left alone, and Alt combinations always
+are. **Honest caveat:** Ctrl/Cmd+L (address bar) and Cmd+Left/Right (history) are keys a browser may
+keep for itself; G, N and P always work.
+
+**Why one table drives both.** `SHORTCUTS` holds action, key labels, and the sheet's wording. The sheet
+renders the table; the handler resolves a press through `actionFor`. A sheet written by hand would
+drift from what the keys do, and a DJ reading the sheet is the one person who believes it.
+
+**Ignored when it would hurt:** while typing in an input, textarea, select or contenteditable (a range
+input — the seek bar or the volume — keeps its own arrows, everything else still works there); during
+IME composition; when the event was already handled (`defaultPrevented`); while a modal dialog is open
+(`[role="dialog"][aria-modal="true"]` exists); and Space when a button, link or column header has
+focus (it presses that control; K still plays/pauses).
+
+**The ordering bug that nearly shipped.** In the shortcut wiring, a `useCallback` whose dependency array
+named a `const` declared *further down* the same hook. Dependency arrays are evaluated at the
+call, so reading a `const` before its declaration is a temporal-dead-zone error: the component threw
+at render. The lint rule's missing-dependency warning had told the author to add that dependency,
+and adding it produced the crash. **Rule: declare before use, and when a lint fix names something
+declared later, move the declaration up rather than the dependency in.** The listener itself avoids
+the problem class: `usePlayerShortcuts` keeps the latest handlers in a ref and attaches once, so
+position ticks never rebind it.
+
+**Not done.** Media keys / `navigator.mediaSession`; shuffle and repeat (neither exists in the
+player); a user-editable keymap.
+
+**Not verified.** Checked in headless Chromium only (17 checks, production headers — `memory.md` §11).
+Not Safari, not Firefox, not a Mac keyboard. Whether Cmd+Left/Right is claimed by a given browser
+before the page sees it is unknown.
+
+**Doc drift found while writing this, and fixed.** `TrackTable.tsx`'s block comment said "Enter and
+Space play"; the code plays on Enter only. The header of `shortcuts.ts` said Plex uses bare Up/Down
+for volume; Plex's desktop page documents media keys only. Both comments were corrected.
+
+## 1y. Volume control (`main`, 2026-12-05, b0.9)
+
+There was none: playback ran at whatever the system was set to. It lives in `useAudition`:
+
+- **Decoded audio** (AIFF/WAV/unsupported-by-browser, streamed per §1q) goes through a `GainNode`,
+  made once per `AudioContext` (a `WeakMap` keyed by context) and connected to the destination.
+  Changes ramp with `setTargetAtTime(level, now, 0.015)` so a slider drag does not click.
+- **Native playback** sets `audio.volume`, also when a new track's element is created.
+- **One level for both**, `muted ? 0 : volume`, kept in a ref so a new node starts at the current level.
+- **If `createGain` is missing** the output is `ctx.destination` directly: play at full level rather
+  than not at all.
+- **Remembered** in `localStorage` under `rekordbox-volume`, read and written in `try/catch`.
+  `PRIVACY.md` lists it.
+- **UI:** a mute button and a 0–1 range (step 0.05) in `PlayerBar`, **hidden below the `sm`
+  breakpoint**: a phone has hardware volume buttons and the row has no room. Keys: Ctrl/Cmd+Up/Down
+  (steps of 0.1), M. The range is a real input, so its own arrows work.
+
+Not verified: audible output. Every playback check is "the engine reports playing" (§1i).
+
+## 1z. Backup safety (`main`, 2026-12-05, b0.9)
+
+Summary only — **`CLAUDE.md` §Backups is the rule text**, and each rule has a test (`backup.test.ts`,
+`auto-backup.test.ts`, `library-safety.test.ts`).
+
+The failure this closes: **a checksum proves a copy equals its source, not that the source was any good.**
+A zero-byte `export.pdb` copies perfectly, verifies, and then rotation could delete a good older
+snapshot to make room for it. Now `src/lib/usb/library-health.ts` is the single judge of a library
+(`judgeLibrary`, `doubtAbout`, `compareForRestore`, `snapshotVerdict`). Every snapshot records its
+verdict as `health` in `backup.json` (optional and additive; old snapshots get one computed from
+their files). A doubtful library is still copied (evidence) but **nothing is rotated out**; at the
+20-snapshot ceiling a manual or automatic backup of a doubtful library is refused
+(`BackupRefusedError`); the pre-restore snapshot is exempt from refusal. A restore that would put a
+worse library on the drive is refused (`RestoreRefusedError`) unless the DJ passes through a separate
+"Restore it anyway" step that restates the consequence. OneLibrary is encrypted: "not empty" is all
+that can be said of it, and it is never called checked. Judge a library nowhere else.
+
+## 1aa. Keyboard access and the local modal (`main`, 2026-12-05, b0.9)
+
+Merged from `wip/keyboard-access`. Two parts:
+
+- **`src/components/ui/modal.tsx`** — the shell the hand-rolled tool dialogs share. `role="dialog"`,
+  `aria-modal`, named by a heading (`labelledBy`); focus moves to the heading on open; Tab and
+  Shift+Tab cycle inside; Escape closes; everything else on the page is made `inert` by marking the
+  other children of `<body>` (the dialog is portalled there, so no caller needs to know); focus
+  returns to the opener on close. Clicking the dark overlay does nothing. Without `inert` support
+  the focus trap alone still holds Tab. `usePlayerShortcuts` stays silent while any
+  `aria-modal` dialog is present — the two are designed together.
+- **The track table** has one row in the tab order (roving tabindex, `data-track-row`): the last
+  focused, else the playing one, else the first. Tab enters and leaves once whatever the length.
+  Arrows, PageUp/Down, Home, End move focus (scrolling the target into the drawn window first);
+  **Enter plays**. Double-click is no longer the only way to play. Handled keys are
+  `preventDefault`'d, never `stopPropagation`'d, so the window shortcut listener can see
+  `defaultPrevented` and step aside.
+
+Not verified: with a real screen reader. Checked by keyboard in headless Chromium only.
 
 ---
 

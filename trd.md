@@ -74,6 +74,10 @@ imports below `hooks/`. No `DataView` above `lib/`.
 | `lib/tags/` (`main`) | `readTags(blob)` for MP3, AIFF, WAV, FLAC, M4A, Ogg. Reads headers only (`bytesRead`), via `FileReader`. |
 | `lib/device.ts` (`main`) | `picksAreCopied()` — touch device with no folder picker (an iPhone copies every picked file first). |
 | `lib/library-damage.ts` (`main`) | `describeLibraryDamage(file, trackCount)` — turns an `assessPdb` result into what a DJ is told after a load. |
+| `lib/shortcuts.ts` (`main`) | The shortcut table (`SHORTCUTS`, `LIST_KEYS`), pure `actionFor(key event)` and `shouldIgnore(target, action)`, display helpers. One table feeds the handler and the help sheet. |
+| `hooks/usePlayerShortcuts.ts` (`main`) | One `window` keydown listener, handlers held in a ref; steps aside for `defaultPrevented`, IME composition and any open `aria-modal` dialog. Wired in `LibraryView`. |
+| `components/ShortcutsHelp.tsx` · `components/ui/modal.tsx` (`main`) | The `?` sheet; and the shared dialog shell (role, focus trap, Escape, `inert` background, focus returns to the opener). |
+| `lib/usb/library-health.ts` (`main`) | The one judge of a library: `judgeLibrary`, `doubtAbout`, `compareForRestore`, `snapshotVerdict`. Recorded as `health` in `backup.json`; drives rotation, the ceiling refusal and restore refusal. |
 | `lib/virtual-fs.ts` (`main`) | Read-only directory handle over a `FileList`; what lets recovery and the browser run on Firefox, Safari and picked files. |
 
 ## 4. The write pipeline
@@ -146,7 +150,7 @@ These are enforced by tests, not by convention:
 
 ## 6a. Audio playback
 
-Two engines behind one state hook (`useAudition`):
+Two engines behind one state hook (`useAudition`), with one volume level for both:
 
 | Route | When | How |
 |---|---|---|
@@ -164,15 +168,20 @@ that are easy to get backwards: **8-bit AIFF is signed, 8-bit WAV is unsigned**,
 decoders clamp to the bytes present rather than the length the chunk header declares —
 a file rescued off a failing drive still claims its original size.
 
+**Volume.** Native playback sets `audio.volume`; decoded audio goes through a `GainNode` (one per
+`AudioContext`) in front of the destination, ramped with `setTargetAtTime`. If `createGain` is absent
+the output is the destination, at full level. The level (and mute) is `localStorage` key
+`rekordbox-volume`. The slider is hidden below `sm`: phones have hardware buttons.
+
 A buffer source cannot be paused, so position is tracked with `startedAt`/`offset` and a
 new node is created on resume. ALAC is the one rekordbox format nothing here can play; it
 is reported by name, with the note that the track still plays on a CDJ.
 
 ## 7. Testing
 
-`npm test`. On `main`, 579 tests in 53 files — from an actual `npx vitest run` on `bedeb85`,
-2026-12-05; run it rather than trust this number. (One run in four that day had one failing test
-that did not reproduce; not identified.) `for-later` was last recorded at 276 and was not
+`npm test`. On `main`, 695 tests in 60 files (b0.9, 2026-12-05 evening, from the session brief; run it
+rather than trust this number). Earlier that day it was 579 in 53 files, and one run in four had one
+failing test that did not reproduce; not identified. `for-later` was last recorded at 276 and was not
 re-run on 2026-12-05. No network, no real drive. **`npm run build` type-checks the test files as
 well (`tsc -b` over `src`)**, and vitest does not: a type error in a test passes `npm test` and
 fails the build.
@@ -217,6 +226,8 @@ Three kinds of fixture do the heavy lifting:
 | `recovery/pdb-salvage.test.ts` (`main`) | 25 cases: damaged, truncated, duplicate (newest `sequence` wins), hostile, 50 MB of noise in bounded time. Synthetic pages only. |
 | `recovery/{from-files,from-backup,xml,xml-cues,engine-cues,engine-blobs,rebuild,attach-analysis}.test.ts` (`main`) | Picked-file mapping and renamed duplicates; recovery from a vault snapshot; XML escaping and `POSITION_MARK`/`TEMPO`; Engine blobs built from the published descriptions (they prove agreement with those descriptions, not with a real library); rebuild join, collisions, folder playlists |
 | `anlz/anlz.test.ts` · `tags/*.test.ts` (`main`) | ANLZ sections and merge against synthetic files; tag formats and truncation, built in code (`tags/test-builders.ts`) |
+| `shortcuts.test.ts` (`main`) | `actionFor` (Ctrl and ⌘ alike, Caps Lock, bare Up/Down left to the list, browser-owned keys never taken, every action appears on the sheet); `shouldIgnore` (typing, focused button keeps Space, seek bar keeps its arrows); `displayKey` |
+| `usb/library-safety.test.ts` (`main`) | Doubtful library: copied, nothing rotated, refused at the ceiling; worse-over-better restore refused unless allowed; verdict recorded in `backup.json` |
 | `device.test.ts` (`main`) | `picksAreCopied()`: true for a touch device with no picker; false on desktop and on a touch device with the picker |
 | `components/{RecoverFromFilesDialog,RebuildFromDriveDialog}.test.tsx` (`main`) | The dialogs' states, plain-language wording |
 | `usb/onelibrary.test.ts` · `components/backup/BackupsDialog.onelibrary.test.tsx` (`main`) | OneLibrary set capture, verify, restore and rollback; stale `-wal`/`-shm` removal; v1 snapshots still restore. Stand-in bytes — no real WAL. |

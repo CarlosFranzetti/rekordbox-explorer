@@ -43,7 +43,7 @@ jsPDF · react-qr-code · Vitest. **No backend.**
 | `src/components/LibraryView.tsx` | Sidebar + track table |
 | `src/components/PlaylistSidebar.tsx` | Playlist tree, settings, theme/font |
 | `src/components/TrackTable.tsx` | Resizable, sortable, drag-and-drop columns |
-| `src/components/PlayerBar.tsx` | Audition transport, floating at the bottom |
+| `src/components/PlayerBar.tsx` | Audition transport and volume (volume hidden below `sm`), floating at the bottom |
 | `src/components/AppErrorBoundary.tsx` | Crash screen. The static boot screen in `index.html` covers what it cannot. |
 | `src/components/RelocateXmlDialog.tsx` · `src/lib/xml-relocate.ts` | Re-root track locations in a rekordbox XML |
 | `src/lib/virtual-fs.ts` | Read-only directory handle over a directory input — Firefox, Safari |
@@ -68,7 +68,10 @@ jsPDF · react-qr-code · Vitest. **No backend.**
 | `src/lib/zip.ts` | Stored-only ZIP writer for "Download as .zip" |
 | `src/test/fixtures/memory-fs.ts` | In-memory File System Access API with fault injection (full drive, unplugged, corrupt writes) |
 | `src/hooks/useRekordbox.ts` | Loading, File System Access API, state |
-| `src/hooks/useAudition.ts` | Playback state, two engines, the play queue |
+| `src/hooks/useAudition.ts` | Playback state, two engines, the play queue, volume (gain node for decoded audio, `audio.volume` for native; key `rekordbox-volume`) |
+| `src/lib/shortcuts.ts` · `src/hooks/usePlayerShortcuts.ts` · `src/components/ShortcutsHelp.tsx` | Shortcut keys: the one table, the single window listener, the `?` sheet. See §Shortcut keys |
+| `src/lib/usb/library-health.ts` | The one judge of a library (`judgeLibrary`, `doubtAbout`, `compareForRestore`, `snapshotVerdict`). See §Backups |
+| `src/components/ui/modal.tsx` | Shared dialog shell: `role="dialog"`/`aria-modal`, focus trap, Escape, `inert` background, focus back to the opener |
 | `src/hooks/useSettings.ts` | localStorage preferences |
 | `src/types/rekordbox.ts` | Track, Playlist, RekordboxDatabase |
 
@@ -125,7 +128,24 @@ Restore — the library files of the chosen snapshot in `PIONEER/rekordbox/`, fr
 `export.pdb`, `exportExt.pdb`, `exportLibrary.db`, `exportLibrary.db-wal`, `exportLibrary.db-shm`
 (`DATABASE_FILES` in `backup.ts`; a stale live `-wal`/`-shm` is also *removed*, see below). If you add a write anywhere else,
 you must update `App.tsx`, `index.html`, README, PRIVACY, SECURITY and the recovery note, or
-the app is lying to a DJ. Each rule below has a test in `backup.test.ts` / `auto-backup.test.ts`:
+the app is lying to a DJ. Each rule below has a test in `backup.test.ts` / `auto-backup.test.ts` /
+`library-safety.test.ts`:
+
+- **A checksum proves a copy equals its source, not that the source was any good** (a zero-byte
+  file copies perfectly). `library-health.ts` is the one place that judges a library
+  (`judgeLibrary`, `doubtAbout`, `compareForRestore`); every snapshot records its verdict in
+  `backup.json` as `health` (optional, additive; old snapshots get one computed from their files
+  by `snapshotVerdict`). Do not judge a library anywhere else.
+- **The doubt rule applies to EVERY snapshot, whoever asked** — manual, automatic, pre-restore.
+  Doubtful = `export.pdb` or `exportExt.pdb` empty or not `ok` per `assessPdb`, `exportLibrary.db`
+  empty, no `export.pdb` and no OneLibrary, no tracks, or under half the track count of the last
+  *sound* snapshot. OneLibrary is encrypted: "not empty" is all that can be said, and it is never
+  called checked. `createBackup` itself enforces it, so no caller can forget: a doubtful library
+  is still copied (evidence), **nothing is rotated out**, the UI says what looks wrong and that
+  every older backup was kept; at `MAX_BACKUP_LIMIT` a manual/automatic one is refused
+  (`BackupRefusedError`) instead of deleting. The pre-restore snapshot is exempt from the refusal
+  (it must always be made) but never rotates either, and a restore that left a doubtful library
+  on the drive, or replaced one, does not rotate.
 
 - **Every copy is re-read and SHA-256 verified** before it counts; an unverified or partial
   snapshot is removed again. The manifest is a convenience — listing scans directories.
@@ -144,7 +164,11 @@ the app is lying to a DJ. Each rule below has a test in `backup.test.ts` / `auto
   throws; the orchestrator uses it to offer a verified copy when the library will not open.
 - **Restore order:** verify the chosen snapshot, snapshot the current files (cancel if that
   fails), write, read back, and roll back from the pre-restore snapshot if any read-back fails.
-  A damaged backup never overwrites a good library. Only the five allow-listed names can be
+  A damaged backup never overwrites a good library — checksum damage (aborts) **and** an empty or
+  damaged *library* (`RestoreRefusedError` when, for any file the backup writes, its health is
+  below the drive's; checked from the bytes, before the pre-restore snapshot, nothing changed).
+  The only way past is `allowWorse`, which the UI reaches through a separate "Restore it anyway"
+  step that restates the consequence. Healthy over damaged stays one confirm. Only the five allow-listed names can be
   restored; a manifest naming anything else is refused. Format version 2 added OneLibrary;
   version 1 still reads.
 - **`writeFileBytes` aborts, never closes, a failed write** — closing would commit the half
@@ -152,9 +176,8 @@ the app is lying to a DJ. Each rule below has a test in `backup.test.ts` / `auto
 - **Automatic backups (`autoBackup`, default OFF)** run after the library is on screen and can
   only produce a toast. A snapshot is skipped if *any* verified snapshot already equals the live
   hashes (not just the newest: a restored library equals an older one), so the history is never
-  churned. On any doubt (file not `ok` per `assessPdb`, no tracks, under half the last backup's
-  track count) the snapshot is still taken but **nothing is rotated out**, and at the 20-backup
-  ceiling it is skipped instead.
+  churned. On doubt (the rule above) the snapshot is still taken but **nothing is rotated out**,
+  and at the 20-backup ceiling it is skipped instead.
 - A missing folder and an unplugged drive are both `NotFoundError`; `isDriveReachable()` tells
   them apart before the UI says "no backups".
 
@@ -276,6 +299,28 @@ hardcoded list is wrong on somebody's machine and the failure mode is silence.
 - **Leave the padding around the seek row alone.** The handle is 18px with a 3px ring,
   so its hit area nearly fills its row; without the gap, a thumb aiming for the
   scrubber lands on the play button.
+
+## Shortcut keys (`src/lib/shortcuts.ts`)
+
+Keys come from what Apple Music, iTunes, QuickTime, Plex and Winamp share, with web players
+(YouTube) breaking ties. Do not break these:
+
+- **One table.** `SHORTCUTS` drives the handler and the `?` sheet. Add a key there, never in a
+  component's own `onKeyDown` for a window-wide action.
+- **Bare Up/Down and Space are never bound on a row.** Up/Down belong to the list (volume is
+  Ctrl/Cmd+Up/Down); Space is the player's play/pause, Enter plays a row.
+- **Ignore while typing, composing, or a modal is open** (`shouldIgnore`, `isComposing`,
+  `aria-modal` dialog present, `defaultPrevented`). A range input keeps its arrows; a focused
+  button keeps Space.
+- **Never take a browser-owned key** (Ctrl/Cmd+W, T, N, R, function keys, any Alt combination).
+  The one exception is **Ctrl/Cmd+F**: the table draws only visible rows, so the browser's find
+  cannot see the library. Every modified key has a plain-letter fallback (G, N, P) because a
+  browser may keep Ctrl/Cmd+L and Cmd+Left/Right.
+- **Declare before use.** A `useCallback` dependency that names a `const` declared later in the
+  hook throws at render; lint's missing-dependency warning invites exactly that. Move the
+  declaration up.
+- **Keep `docs/SHORTCUTS.md` in step** with the table.
+- Not verified: Safari, Firefox, a Mac keyboard. No media keys, shuffle or repeat.
 
 ## XML relocation (`src/lib/xml-relocate.ts`)
 
