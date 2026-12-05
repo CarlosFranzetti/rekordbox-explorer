@@ -20,6 +20,15 @@ memory and decodes it there — AIFF and some WAV variants are decoded by code i
 because no Chromium can play them. The audio is never uploaded, streamed, or sent to a
 codec service, and nothing is cached to disk.
 
+**Recovery and Rebuild read more of your drive, and send none of it anywhere.** To rebuild from
+your music files the app reads each track's tags (only the header of each file, not the audio),
+the analysis files in `PIONEER/USBANLZ` (beat grids, cue points), the database files (`export.pdb`,
+OneLibrary, Engine DJ's `m.db`) and, if you picked them, individual files from your phone. The
+result is a rekordbox XML generated in your browser and offered as a download. None of this
+touches the network (there is no network call in those modules), and none of it writes to your
+drive; a phone that you pick files on copies them into the browser's own storage first, which is
+the phone's doing and stays on the phone.
+
 ## What is stored locally
 
 **On the live site (`rekordbox-explorer.vercel.app`)** the only thing stored is
@@ -36,14 +45,16 @@ only if you switch automatic backups on or press a button in **Backups**, and th
 
 | Where on the drive | What | When |
 |---|---|---|
-| `RBXPLORER_BACKUPS/` and `PIONEER/rekordbox/RBXPLORER_SAFETY/` | Copies of `export.pdb` and `exportExt.pdb` (backups), each with a small `backup.json` | Automatic backups on, or **Back up now** |
+| `RBXPLORER_BACKUPS/` and `PIONEER/rekordbox/RBXPLORER_SAFETY/` | Copies of `export.pdb`, `exportExt.pdb`, and — when the drive has them — `exportLibrary.db` with its `-wal` and `-shm` (backups), each with a small `backup.json` | Automatic backups on, or **Back up now** |
 | `WHATTODOIFTHISWENTTOSHIT.txt` at the drive root | Plain-text instructions for restoring by hand | Whenever a backup is made, deleted or restored |
-| `PIONEER/rekordbox/export.pdb` and `exportExt.pdb` | Replaced with the files from a backup you chose | Only when you confirm **Restore this backup**; what was there is saved as a new backup first |
+| `PIONEER/rekordbox/` library files: `export.pdb`, `exportExt.pdb`, `exportLibrary.db`, `exportLibrary.db-wal`, `exportLibrary.db-shm` | The ones in the backup you chose are replaced with its copies; a leftover `exportLibrary.db-wal` / `-shm` that the backup does not have is removed | Only when you confirm **Restore this backup**; what was there is saved as a new backup first |
 
-It deletes files only inside the two backup folders (old backups, or one you delete) — plus, if a
-restore fails its check on a drive that had no library file there before, the half-written file that
-restore itself had just created. It never
-writes to your music, your artwork, your analysis files or the OneLibrary database. Backups
+It deletes files only inside the two backup folders (old backups, or one you delete) — plus, in a
+restore, a leftover `exportLibrary.db-wal` / `-shm` that the chosen backup does not have (saved
+first), and, if a restore fails its check on a drive that had no library file there before, the
+half-written file that restore itself had just created. It never
+writes to your music, your artwork or your analysis files, and it writes to the OneLibrary
+database only when you confirm a restore of a backup that holds it. Backups
 stay on the drive; the app never uploads them — **Download as .zip** saves a copy to your own
 computer, and that is the only way one leaves the drive.
 
