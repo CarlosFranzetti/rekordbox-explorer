@@ -85,10 +85,13 @@ not belong in the client bundle.
 the picker asks for `readwrite` once. Otherwise it asks only when a button in Backups is pressed.
 `createWritable` is called in one file, `src/lib/usb/fs.ts`, and only by `src/lib/usb/backup.ts`:
 it writes inside `RBXPLORER_BACKUPS/`, `PIONEER/rekordbox/RBXPLORER_SAFETY/`, the recovery note
-at the drive root, and — on a confirmed restore — `PIONEER/rekordbox/export.pdb` and
-`exportExt.pdb`. It deletes only inside the two backup folders (plus, when a restore fails verification on a
-drive that had no such file before, the file that restore had just created), and refuses snapshot names that
-are paths or manifests that name any other file. `src/lib/recovery/` stays read-only.
+at the drive root, and — on a confirmed restore — the library files of the chosen backup in
+`PIONEER/rekordbox/`: an explicit allow-list of `export.pdb`, `exportExt.pdb`, `exportLibrary.db`,
+`exportLibrary.db-wal` and `exportLibrary.db-shm`. It deletes only inside the two backup folders
+(plus, in a restore, a stale `exportLibrary.db-wal` / `-shm` the chosen backup does not have, only after
+it was snapshotted; and, when a restore fails verification on a drive that had no such file before, the
+file that restore had just created), and refuses snapshot names that are paths or manifests that name
+any other file. `src/lib/recovery/` stays read-only.
 
 On **`for-later`**, drives are still picked read-only and write permission is requested only
 when the user first tries to save. Declining leaves the drive untouched.

@@ -19,6 +19,7 @@ import { assessPdb } from '@/lib/recovery/assess';
 import {
   DATABASE_DIR,
   DATABASE_FILES,
+  ONELIBRARY_DB,
   DEFAULT_BACKUP_LIMIT,
   MAX_BACKUP_LIMIT,
   createBackup,
@@ -70,6 +71,8 @@ interface LiveFile {
 async function readLiveFiles(root: FileSystemDirectoryHandle): Promise<LiveFile[]> {
   const dir = await getDirectory(root, DATABASE_DIR);
   if (!dir) return [];
+  // Every allow-listed file, OneLibrary and its -wal / -shm included, so a change
+  // to any of them - OneLibrary alone, or a WAL appearing - counts as a change.
   const files: LiveFile[] = [];
   for (const name of DATABASE_FILES) {
     const bytes = await readFileBytes(dir, name);
@@ -101,9 +104,18 @@ function doubtAbout(
   newest: StoredBackup | undefined
 ): string | null {
   const main = live.find((f) => f.name === 'export.pdb');
-  if (!main) return 'export.pdb is missing, so only a partial library is on the drive';
-  const assessment = assessPdb(new Uint8Array(main.bytes));
-  if (assessment.health !== 'ok') return `export.pdb looks ${assessment.health}`;
+  const oneLibrary = live.find((f) => f.name === ONELIBRARY_DB);
+  if (main) {
+    const assessment = assessPdb(new Uint8Array(main.bytes));
+    if (assessment.health !== 'ok') return `export.pdb looks ${assessment.health}`;
+  } else if (oneLibrary) {
+    // A modern export has OneLibrary and no export.pdb: that is a whole library,
+    // not a partial one. It is SQLCipher-encrypted, so its bytes say nothing
+    // about its health; only an empty file is cause for doubt.
+    if (oneLibrary.bytes.byteLength === 0) return 'exportLibrary.db is empty';
+  } else {
+    return 'export.pdb is missing, so only a partial library is on the drive';
+  }
   if (trackCount === 0) return 'the library has no tracks';
   const before = newest?.stats?.tracks;
   if (typeof before === 'number' && before > 0 && trackCount < before * 0.5) {
@@ -155,7 +167,7 @@ export async function runAutoBackup(input: AutoBackupInput): Promise<AutoBackupO
       return {
         kind: 'skipped',
         reason: 'no-database',
-        message: 'There is no export.pdb on this drive to back up.',
+        message: 'There is no library (export.pdb or exportLibrary.db) on this drive to back up.',
       };
     }
 

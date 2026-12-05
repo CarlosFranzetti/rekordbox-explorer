@@ -675,6 +675,34 @@ desktop and phone profiles, pause, resume, running to the end, and seeking in th
 file. **Not verified by ear** — the schedule is contiguous, which is not the same as
 somebody listening for a click — and not on a physically slow stick.
 
+## 1r. Backups cover OneLibrary (`main`, 2026-12-05)
+
+Backups used to hold `export.pdb` and `exportExt.pdb` only, so a drive with a modern export
+(OneLibrary, often *without* `export.pdb`) had no safety net, and a drive with both was only half
+protected. Format version 2 adds `exportLibrary.db` and, when present, `exportLibrary.db-wal` and
+`-shm`. Version 1 snapshots still list, verify and restore as before.
+
+- **The three are a set.** In WAL mode a committed transaction sits in the `-wal` until it is
+  folded into the `.db`, so the `.db` alone can be an older library. Capture, verify and restore
+  all of them. On restore, if the snapshot has no `-wal`/`-shm`, the live ones are removed: SQLite
+  would replay a leftover WAL over the restored database. Removal comes after the pre-restore
+  snapshot (so it is undoable) and before the `.db` is written (so a new database never sits beside
+  an old journal). Rollback puts back files that did not exist first, then the rest, database
+  before journal.
+- **A snapshot without OneLibrary leaves a live one alone** — restoring a v1 snapshot must not
+  swap in an old `.pdb` and quietly leave a *newer* library beside it unnoticed, so the confirm
+  text says the newer library is not in that backup and will stay as it is.
+- **OneLibrary-only drives** were already capturable by `createBackup`; what broke was
+  `auto-backup.ts`, which treated "no export.pdb" as doubt (no rotation). Doubt now needs a
+  damaged `export.pdb`, or an empty `exportLibrary.db` when that is all there is. OneLibrary is
+  encrypted, so its bytes say nothing about its health.
+- `findLibrariesInVaults()` gives recovery a read-only list of verified snapshots.
+- A cue-point/analysis archive was started on `wip/bigger-backups` and deliberately **not** taken
+  into this pass.
+- **Not verified:** no real stick and no real OneLibrary WAL. The WAL logic is reasoned from how
+  SQLite works and tested on stand-in bytes. A set is read file by file; if rekordbox wrote
+  between reads the set could be torn - the drive is expected to be idle.
+
 ---
 
 ## 2. The rollback: ranked suspects

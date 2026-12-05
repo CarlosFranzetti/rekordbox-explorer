@@ -528,10 +528,12 @@ describe('restoreBackup under failure', () => {
   it('refuses a manifest that names a file that is not a database', async () => {
     const fs = makeDrive();
     const { set } = await createBackup(fs.root, { reason: 'manual' });
-    fs.seed('PIONEER/rekordbox/exportLibrary.db', new Uint8Array([9]));
-    const forged = { ...set, files: [{ name: 'exportLibrary.db', size: 1, sha256: 'x' }] };
+    // exportLibrary.db used to be the example here; it is on the allow-list now
+    // (OneLibrary), so the forged name is SQLite's rollback journal instead.
+    fs.seed('PIONEER/rekordbox/exportLibrary.db-journal', new Uint8Array([9]));
+    const forged = { ...set, files: [{ name: 'exportLibrary.db-journal', size: 1, sha256: 'x' }] };
     await expect(restoreBackup(fs.root, forged)).rejects.toThrow(/not a rekordbox database file/);
-    expect(fs.peek('PIONEER/rekordbox/exportLibrary.db')).toEqual(new Uint8Array([9]));
+    expect(fs.peek('PIONEER/rekordbox/exportLibrary.db-journal')).toEqual(new Uint8Array([9]));
   });
 
   it('keeps the backup being restored and the pre-restore snapshot when rotating', async () => {

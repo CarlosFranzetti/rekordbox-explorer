@@ -22,9 +22,19 @@
  *     reads every restored file back, and puts the previous files back if that
  *     read-back fails. A damaged backup never overwrites a good library.
  *
+ *  6. What a snapshot holds (format 2): the library for older players
+ *     (`export.pdb`, `exportExt.pdb`) and the library for newer players,
+ *     OneLibrary (`exportLibrary.db` with its `-wal` and `-shm` when present).
+ *     The OneLibrary files are captured, verified and restored as ONE SET (see
+ *     `restoreBackup` for why). Format-1 snapshots hold the two .pdb files only
+ *     and still list, verify and restore exactly as before.
+ *
  * Everything this module writes lives in the two vault folders, the recovery
- * note at the drive root, and - on an explicit Restore - the database files in
- * PIONEER/rekordbox. It deletes only inside the two vault folders.
+ * note at the drive root, and - on an explicit Restore - the library files in
+ * PIONEER/rekordbox. It deletes only inside the two vault folders, plus the two
+ * things a restore must: the half-written library file a failed restore had
+ * itself just created, and the live `exportLibrary.db-wal` / `-shm` that a
+ * restored OneLibrary must not inherit (only after they were snapshotted).
  */
 
 import { APP_VERSION, BACKUP_FORMAT_VERSION } from '@/lib/version';
@@ -47,7 +57,28 @@ import {
 import { RECOVERY_NOTE_FILENAME, buildRecoveryNote } from './recovery-note';
 
 export const DATABASE_DIR = ['PIONEER', 'rekordbox'];
-export const DATABASE_FILES = ['export.pdb', 'exportExt.pdb'] as const;
+
+/** The library for older players. */
+export const LEGACY_FILES = ['export.pdb', 'exportExt.pdb'] as const;
+
+/**
+ * OneLibrary, the library for newer players (OPUS-QUAD, XDJ-AZ, OMNIS-DUO,
+ * CDJ-3000X). It is SQLite, and SQLite in WAL mode keeps committed data in
+ * `-wal` until it is folded into the main file, so the three belong together.
+ */
+export const ONELIBRARY_DB = 'exportLibrary.db';
+export const ONELIBRARY_WAL = 'exportLibrary.db-wal';
+export const ONELIBRARY_SHM = 'exportLibrary.db-shm';
+export const ONELIBRARY_FILES = [ONELIBRARY_DB, ONELIBRARY_WAL, ONELIBRARY_SHM] as const;
+
+/**
+ * THE ALLOW-LIST: every file name a snapshot may hold, and so the only names a
+ * restore will ever write (or, for the -wal/-shm, remove). Order matters: it is
+ * the order files are captured and restored in, database before its journal.
+ * Extending it is a decision to let Restore touch one more thing on a drive;
+ * do it explicitly, here, and update the documents CLAUDE.md lists.
+ */
+export const DATABASE_FILES = [...LEGACY_FILES, ...ONELIBRARY_FILES] as const;
 
 export const PRIMARY_VAULT_PATH = ['RBXPLORER_BACKUPS'];
 export const MIRROR_VAULT_PATH = ['PIONEER', 'rekordbox', 'RBXPLORER_SAFETY'];
@@ -98,9 +129,11 @@ export interface BackupSet {
   createdAt: string;
   reason: BackupReason;
   label?: string;
+  /** Only names on the allow-list; only these are ever restored. */
   files: BackupFileRecord[];
   stats?: { tracks?: number; playlists?: number };
   appVersion: string;
+  /** 1: export.pdb / exportExt.pdb only. 2: may also hold the OneLibrary set. */
   formatVersion: number;
 }
 
@@ -132,22 +165,49 @@ function assertSafeId(id: string): void {
 function isBackupSet(value: unknown): value is BackupSet {
   if (typeof value !== 'object' || value === null) return false;
   const set = value as Partial<BackupSet>;
-  return (
-    typeof set.id === 'string' &&
-    typeof set.createdAt === 'string' &&
-    Array.isArray(set.files) &&
-    set.files.length > 0 &&
-    set.files.every(
-      (f) =>
-        // Only the two database files are ever backed up or restored. A manifest
-        // naming anything else is not one of ours, and restoring from it could
-        // overwrite an unrelated file in PIONEER/rekordbox.
-        isDatabaseFileName(f?.name) &&
-        typeof f?.size === 'number' &&
-        typeof f?.sha256 === 'string'
+  if (
+    !(
+      typeof set.id === 'string' &&
+      typeof set.createdAt === 'string' &&
+      Array.isArray(set.files) &&
+      set.files.length > 0 &&
+      set.files.every(
+        (f) =>
+          // Only allow-listed library files are ever backed up or restored. A
+          // manifest naming anything else is not one of ours, and restoring from
+          // it could overwrite an unrelated file in PIONEER/rekordbox.
+          isDatabaseFileName(f?.name) &&
+          typeof f?.size === 'number' &&
+          typeof f?.sha256 === 'string'
+      )
     )
-  );
+  ) {
+    return false;
+  }
+  const names = set.files.map((f) => f.name);
+  if (new Set(names).size !== names.length) return false;
+  // A -wal or -shm without its database is not a library: restoring one would
+  // leave a journal with nothing to apply to.
+  if (
+    (names.includes(ONELIBRARY_WAL) || names.includes(ONELIBRARY_SHM)) &&
+    !names.includes(ONELIBRARY_DB)
+  ) {
+    return false;
+  }
+  return true;
 }
+
+/** What a snapshot holds, in the two groups a DJ thinks in. */
+export function snapshotContents(set: Pick<BackupSet, 'files'>): { older: boolean; newer: boolean } {
+  const names = set.files.map((f) => f.name);
+  return {
+    older: names.some((n) => (LEGACY_FILES as readonly string[]).includes(n)),
+    newer: names.includes(ONELIBRARY_DB),
+  };
+}
+
+export const OLDER_PLAYERS_LABEL = 'Library for older players';
+export const NEWER_PLAYERS_LABEL = 'Library for newer players (OneLibrary)';
 
 /* ------------------------------------------------------------------ reading */
 
@@ -547,14 +607,20 @@ export async function deleteBackup(
 }
 
 export interface RestoreResult {
+  /** Library files written from the snapshot. */
   restored: string[];
+  /** Live `exportLibrary.db-wal` / `-shm` removed so they are not replayed over the restored database. */
+  removed: string[];
   safetySnapshotId: string | null;
   warnings: string[];
   prunedIds: string[];
 }
 
+/** Position on the allow-list: database before its journal, always. */
+const restoreOrder = (name: string) => (DATABASE_FILES as readonly string[]).indexOf(name);
+
 /**
- * Restore a snapshot over the live database.
+ * Restore a snapshot over the live library.
  *
  * Order of operations, each step a precondition for the next:
  *   1. Every file of the chosen snapshot is read and its SHA-256 checked, from
@@ -565,6 +631,19 @@ export interface RestoreResult {
  *   3. The files are written, then read back and hashed. If any file fails the
  *      read-back, the previous files are put back from the pre-restore snapshot
  *      and checked again.
+ *
+ * WHY THE ONELIBRARY FILES ARE A SET. exportLibrary.db is SQLite in WAL mode.
+ * A transaction that is committed lives in `exportLibrary.db-wal` until it is
+ * folded into the main file, so the .db alone can be an OLDER library than the
+ * one that was on the drive, and the three files only mean something together.
+ * Restoring a snapshot that holds OneLibrary therefore writes exactly that
+ * snapshot's files; and if the snapshot had no -wal / -shm, a live -wal / -shm is
+ * REMOVED, because SQLite would replay a leftover WAL over the restored
+ * database and silently put the newer, unwanted changes back. That removal
+ * happens only after step 2 has captured those files, so it is undoable, and it
+ * happens BEFORE the database is written so there is never a moment when a new
+ * database sits beside an old journal. A snapshot with NO OneLibrary (every
+ * format-1 snapshot) does not touch the live OneLibrary at all.
  */
 export async function restoreBackup(
   root: FileSystemDirectoryHandle,
@@ -576,7 +655,7 @@ export async function restoreBackup(
 
   // 1. Verify the source before touching anything.
   const payloads: { name: string; bytes: ArrayBuffer; record: BackupFileRecord }[] = [];
-  for (const record of set.files) {
+  for (const record of [...set.files].sort((a, b) => restoreOrder(a.name) - restoreOrder(b.name))) {
     if (!isDatabaseFileName(record.name)) {
       throw new UsbAccessError(
         `Backup ${set.id} lists "${record.name}", which is not a rekordbox database file. Restore aborted; nothing was changed.`
@@ -598,15 +677,22 @@ export async function restoreBackup(
     }
     payloads.push({ name: record.name, bytes, record });
   }
+  const writtenNames = new Set(payloads.map((p) => p.name));
+  const holdsOneLibrary = writtenNames.has(ONELIBRARY_DB);
+  // The journal files this snapshot does NOT carry: stale next to its database.
+  const staleCandidates = holdsOneLibrary
+    ? [ONELIBRARY_WAL, ONELIBRARY_SHM].filter((n) => !writtenNames.has(n))
+    : [];
 
   // 2. Remember and snapshot where we are now, so this is reversible.
   const dbDir = await getDirectory(root, DATABASE_DIR, { create: true });
   if (!dbDir) throw new UsbAccessError('Could not open PIONEER/rekordbox for writing');
 
+  const touched = [...payloads.map((p) => p.name), ...staleCandidates];
   const liveBefore = new Map<string, ArrayBuffer | null>();
   try {
-    for (const payload of payloads) {
-      liveBefore.set(payload.name, await readFileBytes(dbDir, payload.name));
+    for (const name of touched) {
+      liveBefore.set(name, await readFileBytes(dbDir, name));
     }
   } catch (error) {
     throw new UsbAccessError(
@@ -615,10 +701,14 @@ export async function restoreBackup(
     );
   }
   const hadLiveLibrary = [...liveBefore.values()].some((bytes) => bytes !== null);
+  // Only the stale files that really exist will be removed.
+  const toRemove = staleCandidates.filter((n) => liveBefore.get(n) !== null);
 
   let safetySnapshotId: string | null = null;
   if (!options.skipSafetySnapshot && hadLiveLibrary) {
     try {
+      // createBackup captures every library file on the drive, the -wal and -shm
+      // included, so what is removed below is recoverable.
       const safety = await createBackup(root, {
         reason: 'pre-restore',
         label: `Before restoring ${set.id}`,
@@ -636,35 +726,47 @@ export async function restoreBackup(
     }
   }
 
-  // 3. Write the payloads over the live database, reading each one back.
+  // 3. Write the payloads over the live library, reading each one back.
   const restored: string[] = [];
+  const removed: string[] = [];
   let failure: { name: string; error: unknown } | null = null;
-  for (const payload of payloads) {
+
+  // 3a. Journals first: the live -wal / -shm this snapshot does not carry.
+  for (const name of toRemove) {
     try {
-      await writeFileBytes(dbDir, payload.name, payload.bytes);
-      const readBack = await readFileBytes(dbDir, payload.name);
-      if (
-        !readBack ||
-        readBack.byteLength !== payload.record.size ||
-        (await sha256Hex(readBack)) !== payload.record.sha256
-      ) {
-        throw new UsbAccessError(`"${payload.name}" did not verify after being restored`);
-      }
-      restored.push(payload.name);
+      await removeEntry(dbDir, name);
+      if (await readFileBytes(dbDir, name)) throw new UsbAccessError(`"${name}" could not be removed`);
+      removed.push(name);
     } catch (error) {
-      failure = { name: payload.name, error };
+      failure = { name, error };
       break;
     }
   }
 
+  // 3b. Then the files themselves, database before journal.
+  if (!failure) {
+    for (const payload of payloads) {
+      try {
+        await writeFileBytes(dbDir, payload.name, payload.bytes);
+        const readBack = await readFileBytes(dbDir, payload.name);
+        if (
+          !readBack ||
+          readBack.byteLength !== payload.record.size ||
+          (await sha256Hex(readBack)) !== payload.record.sha256
+        ) {
+          throw new UsbAccessError(`"${payload.name}" did not verify after being restored`);
+        }
+        restored.push(payload.name);
+      } catch (error) {
+        failure = { name: payload.name, error };
+        break;
+      }
+    }
+  }
+
   if (failure) {
-    const rolledBack = await rollbackLive(
-      root,
-      dbDir,
-      payloads.map((p) => p.name),
-      liveBefore,
-      safetySnapshotId
-    );
+    // Put back everything touched, including files only just removed.
+    const rolledBack = await rollbackLive(root, dbDir, touched, liveBefore, safetySnapshotId);
     const why = describeDriveError(failure.error);
     if (rolledBack) {
       throw new UsbAccessError(
@@ -694,13 +796,17 @@ export async function restoreBackup(
   } catch {
     // Housekeeping only; the restore itself is verified.
   }
-  return { restored, safetySnapshotId, warnings, prunedIds };
+  return { restored, removed, safetySnapshotId, warnings, prunedIds };
 }
 
 /**
  * Put the pre-restore files back. Prefers the verified pre-restore snapshot,
  * falls back to the bytes read just before writing. Returns true only when
- * every file was written back and hashed equal to what was there before.
+ * every file is back as it was: written and hashed equal, or absent again if it
+ * did not exist before.
+ *
+ * Files that did not exist before go first, so a database is never put back
+ * beside a journal that belongs to the library being rolled away from.
  */
 async function rollbackLive(
   root: FileSystemDirectoryHandle,
@@ -710,7 +816,12 @@ async function rollbackLive(
   safetySnapshotId: string | null
 ): Promise<boolean> {
   let allGood = true;
-  for (const name of names) {
+  const ordered = [...names].sort((a, b) => {
+    const aKept = (liveBefore.get(a) ?? null) === null ? 0 : 1;
+    const bKept = (liveBefore.get(b) ?? null) === null ? 0 : 1;
+    return aKept - bKept || restoreOrder(a) - restoreOrder(b);
+  });
+  for (const name of ordered) {
     try {
       const before = liveBefore.get(name) ?? null;
       if (before === null) {
@@ -718,8 +829,9 @@ async function rollbackLive(
         try {
           await removeEntry(dbDir, name);
         } catch {
-          // Already absent.
+          // Already absent - confirmed below.
         }
+        if (await readFileBytes(dbDir, name)) allGood = false;
         continue;
       }
       const expected = await sha256Hex(before);
@@ -740,6 +852,91 @@ async function rollbackLive(
     }
   }
   return allGood;
+}
+
+/* ------------------------------------------------------ finding libraries */
+
+export interface VaultLibrary {
+  id: string;
+  createdAt: string;
+  reason: BackupReason;
+  trackCount?: number;
+  playlistCount?: number;
+  /** Library file names this snapshot holds, e.g. `export.pdb`, `exportLibrary.db`. */
+  files: string[];
+  /** The copy of one file from whichever vault verifies; null if it is not in this snapshot. */
+  getFile(name: string): Promise<File | null>;
+}
+
+/**
+ * Every snapshot on the drive that verifies - each of its files matches its
+ * SHA-256 in at least one vault - newest first, one entry per snapshot however
+ * many vaults hold it. For "your library will not open, but a verified copy
+ * from 3 December is on this drive".
+ *
+ * READ-ONLY by construction: it lists, reads and hashes, and never creates,
+ * writes or deletes, so it works on the directory handle of Firefox and Safari
+ * (`virtual-fs.ts`) that cannot write. It never throws: a drive that cannot be
+ * read has no libraries to offer, and the caller is already on an error path.
+ */
+export async function findLibrariesInVaults(
+  root: FileSystemDirectoryHandle
+): Promise<VaultLibrary[]> {
+  let sets: StoredBackup[];
+  try {
+    sets = (await listBackups(root)).sets;
+  } catch {
+    return [];
+  }
+  sets = [...sets].sort(
+    (a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id)
+  );
+
+  const found: VaultLibrary[] = [];
+  for (const set of sets) {
+    const homes = new Map<string, string[]>(); // file name -> folder path of the verified copy
+    try {
+      for (const record of set.files) {
+        for (const vault of VAULTS) {
+          const dir = await getDirectory(root, [...vault.path, set.id]);
+          if (!dir) continue;
+          const bytes = await readFileBytes(dir, record.name);
+          if (
+            bytes &&
+            bytes.byteLength === record.size &&
+            (await sha256Hex(bytes)) === record.sha256
+          ) {
+            homes.set(record.name, [...vault.path, set.id]);
+            break;
+          }
+        }
+      }
+    } catch {
+      continue;
+    }
+    if (homes.size !== set.files.length) continue; // some file verifies nowhere
+
+    found.push({
+      id: set.id,
+      createdAt: set.createdAt,
+      reason: set.reason,
+      trackCount: set.stats?.tracks,
+      playlistCount: set.stats?.playlists,
+      files: set.files.map((f) => f.name),
+      async getFile(name: string) {
+        const path = homes.get(name);
+        if (!path) return null;
+        try {
+          const dir = await getDirectory(root, path);
+          const handle = dir ? await dir.getFileHandle(name) : null;
+          return handle ? await handle.getFile() : null;
+        } catch {
+          return null;
+        }
+      },
+    });
+  }
+  return found;
 }
 
 /* -------------------------------------------------------- index + note files */
