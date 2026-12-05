@@ -114,7 +114,9 @@ Only playlist tables (types 7 and 8) are ever written.
 The only things this build writes to a drive, and only when automatic backups are on or a
 button in Backups is pressed: `RBXPLORER_BACKUPS/` and `PIONEER/rekordbox/RBXPLORER_SAFETY/`
 (every snapshot twice), `WHATTODOIFTHISWENTTOSHIT.txt` at the root, and — on a confirmed
-Restore — `PIONEER/rekordbox/export.pdb` / `exportExt.pdb`. If you add a write anywhere else,
+Restore — the library files of the chosen snapshot in `PIONEER/rekordbox/`, from the allow-list
+`export.pdb`, `exportExt.pdb`, `exportLibrary.db`, `exportLibrary.db-wal`, `exportLibrary.db-shm`
+(`DATABASE_FILES` in `backup.ts`; a stale live `-wal`/`-shm` is also *removed*, see below). If you add a write anywhere else,
 you must update `App.tsx`, `index.html`, README, PRIVACY, SECURITY and the recovery note, or
 the app is lying to a DJ. Each rule below has a test in `backup.test.ts` / `auto-backup.test.ts`:
 
@@ -122,12 +124,22 @@ the app is lying to a DJ. Each rule below has a test in `backup.test.ts` / `auto
   snapshot is removed again. The manifest is a convenience — listing scans directories.
 - **Rotation deletes only after a new snapshot verifies**, never the one just made, never the
   backup being restored or the pre-restore snapshot. Deletion happens only inside the two vaults
-  (snapshot names that are paths are refused) — the single exception is the half-written library
-  file a failed restore had itself just created.
+  (snapshot names that are paths are refused) — the exceptions are the half-written library
+  file a failed restore had itself just created, and a live `exportLibrary.db-wal`/`-shm` the
+  restored snapshot does not have (below).
+- **OneLibrary is a set.** `exportLibrary.db` + `-wal` + `-shm` are captured, verified and
+  restored together: a committed WAL holds data the `.db` lacks. Restoring a snapshot that holds
+  the `.db` writes its files and, if it had no `-wal`/`-shm`, removes the live ones (SQLite would
+  replay them over the restored database) — before the `.db` is written, after the pre-restore
+  snapshot captured them. A snapshot with no OneLibrary (every format-1 one) leaves a live
+  OneLibrary untouched, and the confirm text says so. A drive with only OneLibrary is backed up.
+- **`findLibrariesInVaults(root)` is read-only** (works on a `virtual-fs.ts` handle) and never
+  throws; the orchestrator uses it to offer a verified copy when the library will not open.
 - **Restore order:** verify the chosen snapshot, snapshot the current files (cancel if that
   fails), write, read back, and roll back from the pre-restore snapshot if any read-back fails.
-  A damaged backup never overwrites a good library. Only `export.pdb`/`exportExt.pdb` can be
-  restored; a manifest naming anything else is refused.
+  A damaged backup never overwrites a good library. Only the five allow-listed names can be
+  restored; a manifest naming anything else is refused. Format version 2 added OneLibrary;
+  version 1 still reads.
 - **`writeFileBytes` aborts, never closes, a failed write** — closing would commit the half
   file over the original, which defeats `createWritable()`'s atomic swap.
 - **Automatic backups (`autoBackup`, default OFF)** run after the library is on screen and can

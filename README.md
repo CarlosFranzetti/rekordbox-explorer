@@ -120,8 +120,12 @@ problems, and only one of them has a fix.
 ### Backups, and putting one back
 
 The better time to find out you need a backup is before the drive breaks. **Backups**, in the
-sidebar footer beside Recovery, keeps copies of `export.pdb` and `exportExt.pdb` on the stick
-itself:
+sidebar footer beside Recovery, keeps copies of your library on the stick itself: the library
+for older players (`export.pdb`, `exportExt.pdb`) and, if the drive has one, the library for
+newer players, OneLibrary (`exportLibrary.db` with its `-wal` and `-shm` files, taken, checked
+and restored together as one set — the `-wal` can hold changes the `.db` does not yet). Backups
+made by earlier versions hold only the two `.pdb` files and still restore; restoring one leaves
+a OneLibrary on the drive exactly as it is.
 
 - **Two copies of every backup**, in two different folders — `RBXPLORER_BACKUPS/` at the
   drive root and `PIONEER/rekordbox/RBXPLORER_SAFETY/` — so losing one folder does not lose
@@ -131,8 +135,11 @@ itself:
 - **Restore this backup** asks first, says which files it will replace, saves what is on the
   drive now as a new backup, checks the restored files by reading them back, and puts the old
   ones back if that check fails. A backup that fails its checksum is refused and the library
-  on the drive is left alone.
-- **Download as .zip**, so a copy can live somewhere that is not the drive.
+  on the drive is left alone. Restoring a OneLibrary backup that has no `-wal`/`-shm` removes
+  a leftover one from the drive (after saving it), so an old journal is not applied over the
+  restored library.
+- **Download as .zip**, so a copy can live somewhere that is not the drive — both copies are on
+  the stick, so a stick that fails takes them with it. The zip includes the OneLibrary files.
 - **Automatic backups**, off until you turn them on: when you open the drive and its library
   has changed since the last backup, one is saved. An unchanged library never adds a copy.
   If it fails, the library still opens and a message says the backup did not happen and why.
@@ -142,10 +149,12 @@ itself:
 
 **What this app writes to a drive, in full:** only when automatic backups are on or you press
 a button in Backups — the two backup folders above, that note, and, when you confirm a
-restore, `PIONEER/rekordbox/export.pdb` (and `exportExt.pdb`). Nothing else on the drive is
-ever written, and deletion happens only inside the two backup folders (plus, if a restore
-fails its check, a library file that restore itself had just created). Your music is only
-ever read.
+restore, the library files that backup holds in `PIONEER/rekordbox/` — any of `export.pdb`,
+`exportExt.pdb`, `exportLibrary.db`, `exportLibrary.db-wal`, `exportLibrary.db-shm`. Nothing
+else on the drive is ever written, and deletion happens only inside the two backup folders
+(plus, in a restore: a leftover `exportLibrary.db-wal` / `-shm` the chosen backup does not
+have, removed after being saved, and, if a restore fails its check, a library file that
+restore itself had just created). Your music is only ever read.
 
 Backups need to write to the drive, which only **Chrome, Edge and Opera on a computer** can
 do. Firefox, Safari and phones open the drive read-only; there, Backups says so and still lets
