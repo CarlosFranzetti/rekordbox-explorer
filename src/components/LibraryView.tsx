@@ -128,10 +128,12 @@ export function LibraryView({
     looseAudio
   );
   const musicFolderInputRef = useRef<HTMLInputElement>(null);
-  // Not on a phone: connecting "the USB folder" there means the phone copies
-  // every track on the stick before anything plays. Tracks are added one by
-  // one or a few at a time instead, through Add audio in the player.
-  const canConnectFolder = !picksAreCopied() && ('showDirectoryPicker' in window || isDirectoryInputSupported());
+  // A phone copies every track on the stick before anything plays, so there
+  // "Add audio" (a few tracks) comes first. The whole folder stays on offer:
+  // it is the only way to play straight through a library, and what is slow
+  // is the person's to choose. A phone changes order and wording, never reach.
+  const phone = picksAreCopied();
+  const canConnectFolder = 'showDirectoryPicker' in window || isDirectoryInputSupported();
   const connectMusicFolder = async () => {
     if (!('showDirectoryPicker' in window)) {
       musicFolderInputRef.current?.click();
@@ -362,6 +364,7 @@ export function LibraryView({
       <PlayerBar
         {...audition}
         onConnectFolder={canConnectFolder ? () => void connectMusicFolder() : undefined}
+        preferFiles={phone}
         onAddAudio={onAddAudio ? () => audioInputRef.current?.click() : undefined}
         onToggle={() => void audition.toggle()}
         onSeek={audition.seek}

@@ -38,6 +38,8 @@ interface PlayerBarProps extends AuditionState {
   /** Offered when the track's audio was never given to the app. */
   onAddAudio?: () => void;
   onConnectFolder?: () => void;
+  /** A phone: adding a few files is quick, a whole folder is copied first. Files lead, the folder follows. */
+  preferFiles?: boolean;
   /** 0 to 1. The control is drawn only when a handler is given. */
   volume?: number;
   muted?: boolean;
@@ -62,6 +64,7 @@ export function PlayerBar({
   onClose,
   onAddAudio,
   onConnectFolder,
+  preferFiles,
   volume,
   muted,
   onVolume,
@@ -207,15 +210,24 @@ export function PlayerBar({
           <p role="alert" className="min-w-0 flex-1 break-words text-xs leading-snug text-destructive">
             {error}
           </p>
-          {needsAudio && (onConnectFolder || onAddAudio) && (
-            <button
-              onClick={onConnectFolder || onAddAudio}
-              className="flex h-9 shrink-0 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90"
-            >
-              {onConnectFolder ? <FolderOpen className="h-4 w-4" /> : <FilePlus2 className="h-4 w-4" />}
-              {onConnectFolder ? 'Connect music folder' : 'Add audio'}
-            </button>
-          )}
+          {needsAudio && (onConnectFolder || onAddAudio) && (() => {
+            const primary = 'flex h-9 shrink-0 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90';
+            const secondary = 'flex h-9 shrink-0 items-center gap-1.5 rounded-md border border-border px-3 text-xs font-medium text-foreground transition-colors hover:bg-accent';
+            const filesFirst = Boolean(preferFiles && onAddAudio);
+            const folder = onConnectFolder && (
+              <button key="folder" onClick={onConnectFolder} className={filesFirst ? secondary : primary}>
+                <FolderOpen className="h-4 w-4" />
+                {filesFirst ? 'All music' : 'Connect music folder'}
+              </button>
+            );
+            const files = onAddAudio && (filesFirst || !onConnectFolder) && (
+              <button key="files" onClick={onAddAudio} className={primary}>
+                <FilePlus2 className="h-4 w-4" />
+                Add audio
+              </button>
+            );
+            return <div className="flex shrink-0 flex-col gap-1.5 sm:flex-row">{files}{folder}</div>;
+          })()}
         </div>
       )}
     </div>

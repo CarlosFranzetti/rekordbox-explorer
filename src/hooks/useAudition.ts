@@ -493,9 +493,9 @@ export function useAudition(
           setNeedsAudio(true);
           setError(
             `Only the library is open, not the music. Add ${next.filePath.split('/').pop() || 'this track'} ` +
-              // A phone is never offered the whole folder: it would copy every track first.
+              // A phone copies whatever it is handed, so say what the folder costs there.
               (picksAreCopied()
-                ? 'from your drive to hear it.'
+                ? 'from your drive to hear it, or choose All music to connect the whole drive and play straight through (your phone copies every track first, which can take minutes).'
                 : 'from your drive, or connect the music folder once to play all its tracks.')
           );
           setLoading(false);
