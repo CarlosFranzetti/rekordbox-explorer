@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { MemoryFileSystem } from '@/test/fixtures/memory-fs';
 import { RECOVERY_NOTE_FILENAME } from './recovery-note';
@@ -19,6 +20,16 @@ function fakeDb(seed: number): Uint8Array {
     x = (Math.imul(x, 1103515245) + 12345) >>> 0;
     bytes[i] = x >>> 24;
   }
+  return bytes;
+}
+
+/**
+ * A healthy library: the real rekordbox export, copied, with its sequence number
+ * set to `seed` so each one is a different file. Never edits the fixture.
+ */
+export function realDb(seed: number): Uint8Array {
+  const bytes = new Uint8Array(readFileSync('src/test/fixtures/real/export.pdb'));
+  new DataView(bytes.buffer).setUint32(0x14, seed, true);
   return bytes;
 }
 
@@ -80,7 +91,11 @@ describe('createBackup', () => {
   });
 
   it('records track and playlist counts when provided', async () => {
-    const { set } = await createBackup(fs.root, {
+    // Counts are only recorded beside a library that looks sound (this suite's
+    // default drive has a 5-byte exportExt.pdb, which does not).
+    const sound = makeDrive();
+    sound.seed(DB_PATH, realDb(1));
+    const { set } = await createBackup(sound.root, {
       reason: 'manual',
       stats: { tracks: 1200, playlists: 42 },
     });
@@ -278,7 +293,7 @@ describe('rotation', () => {
 
     for (let i = 0; i < DEFAULT_BACKUP_LIMIT + 3; i++) {
       // Vary content so each snapshot is distinguishable.
-      fs.seed(DB_PATH, fakeDb(i + 1));
+      fs.seed(DB_PATH, realDb(i + 1));
       await createBackup(fs.root, { reason: 'manual', label: `run ${i}` });
     }
 
@@ -290,7 +305,7 @@ describe('rotation', () => {
     const fs = makeDrive();
     let latestId = '';
     for (let i = 0; i < 8; i++) {
-      fs.seed(DB_PATH, fakeDb(i + 1));
+      fs.seed(DB_PATH, realDb(i + 1));
       latestId = (await createBackup(fs.root, { reason: 'manual', limit: 3 })).set.id;
     }
 
@@ -302,7 +317,7 @@ describe('rotation', () => {
   it('clamps an absurd limit into range', async () => {
     const fs = makeDrive();
     for (let i = 0; i < 6; i++) {
-      fs.seed(DB_PATH, fakeDb(i + 1));
+      fs.seed(DB_PATH, realDb(i + 1));
       await createBackup(fs.root, { reason: 'manual', limit: 0 });
     }
     const health = await listBackups(fs.root);
@@ -313,7 +328,7 @@ describe('rotation', () => {
   it('prunes from both vaults', async () => {
     const fs = makeDrive();
     for (let i = 0; i < 6; i++) {
-      fs.seed(DB_PATH, fakeDb(i + 1));
+      fs.seed(DB_PATH, realDb(i + 1));
       await createBackup(fs.root, { reason: 'manual', limit: 3 });
     }
 
@@ -330,7 +345,7 @@ describe('rotation', () => {
   it('pruneBackups reports what it removed', async () => {
     const fs = makeDrive();
     for (let i = 0; i < 5; i++) {
-      fs.seed(DB_PATH, fakeDb(i + 1));
+      fs.seed(DB_PATH, realDb(i + 1));
       await createBackup(fs.root, { reason: 'manual', limit: 20 });
     }
 

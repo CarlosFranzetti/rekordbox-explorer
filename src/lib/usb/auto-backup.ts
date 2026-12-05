@@ -12,15 +12,16 @@
  *    the older ones are the point of having a history.
  *  - No rotation on doubt. If the library being backed up looks damaged or much
  *    smaller than the last backup, the new snapshot is still taken (it is
- *    evidence) but nothing older is deleted to make room.
+ *    evidence) but nothing older is deleted to make room. The judgement lives in
+ *    `library-health.ts` and `createBackup` applies it to every snapshot, manual
+ *    ones included; this file only decides whether to take one at all.
  */
 
-import { assessPdb } from '@/lib/recovery/assess';
 import {
   DATABASE_DIR,
   DATABASE_FILES,
-  ONELIBRARY_DB,
   DEFAULT_BACKUP_LIMIT,
+  baselineTracks,
   MAX_BACKUP_LIMIT,
   createBackup,
   listBackups,
@@ -28,6 +29,7 @@ import {
   type StoredBackup,
   type VaultId,
 } from './backup';
+import { doubtAbout, judgeLibrary } from './library-health';
 import {
   UsbAccessError,
   canWriteToDirectory,
@@ -93,37 +95,6 @@ function sameAsLive(set: StoredBackup, live: LiveFile[]): boolean {
   );
 }
 
-/**
- * Is there any reason to doubt this library? Cheap checks only: the file's own
- * structure (`assessPdb`), an empty library, and a library far smaller than the
- * newest backup. Any "yes" turns rotation off for this one backup.
- */
-function doubtAbout(
-  live: LiveFile[],
-  trackCount: number,
-  newest: StoredBackup | undefined
-): string | null {
-  const main = live.find((f) => f.name === 'export.pdb');
-  const oneLibrary = live.find((f) => f.name === ONELIBRARY_DB);
-  if (main) {
-    const assessment = assessPdb(new Uint8Array(main.bytes));
-    if (assessment.health !== 'ok') return `export.pdb looks ${assessment.health}`;
-  } else if (oneLibrary) {
-    // A modern export has OneLibrary and no export.pdb: that is a whole library,
-    // not a partial one. It is SQLCipher-encrypted, so its bytes say nothing
-    // about its health; only an empty file is cause for doubt.
-    if (oneLibrary.bytes.byteLength === 0) return 'exportLibrary.db is empty';
-  } else {
-    return 'export.pdb is missing, so only a partial library is on the drive';
-  }
-  if (trackCount === 0) return 'the library has no tracks';
-  const before = newest?.stats?.tracks;
-  if (typeof before === 'number' && before > 0 && trackCount < before * 0.5) {
-    return `the library has ${trackCount} tracks where the last backup had ${before}`;
-  }
-  return null;
-}
-
 /** Whether the handle was opened with permission to write, without prompting. */
 async function hasWritePermission(root: FileSystemDirectoryHandle): Promise<boolean> {
   const target = root as unknown as {
@@ -182,7 +153,12 @@ export async function runAutoBackup(input: AutoBackupInput): Promise<AutoBackupO
       // A matching snapshot that no longer verifies is not a backup: keep looking.
     }
 
-    const doubt = doubtAbout(live, trackCount, sets[0]);
+    // The same judgement every snapshot gets (see library-health.ts).
+    const verdict = await judgeLibrary(live.map((f) => ({ name: f.name, bytes: f.bytes })), {
+      trackCount,
+      playlistCount,
+    });
+    const doubt = doubtAbout(verdict, { trackCount, baselineTracks: baselineTracks(sets) });
     if (doubt && sets.length >= MAX_BACKUP_LIMIT) {
       return {
         kind: 'skipped',
