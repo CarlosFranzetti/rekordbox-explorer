@@ -25,6 +25,7 @@ import { salvagePdb } from './pdb-salvage';
 import { attachAnalysis, type AttachReport } from './attach-analysis';
 import { openAnalysisArchive } from '@/lib/usb/backup';
 import { findUsbAnlz } from './anlz-files';
+import { recoverSetLists, type SetListOutcome } from './setlists';
 import { findLibrariesInVaults } from '@/lib/usb/backup';
 import { parseRekordboxDatabaseFromFile } from '@/lib/rekordbox-parser';
 import { decrypt, DEFAULT_KEY } from '@/lib/onelibrary/sqlcipher';
@@ -379,6 +380,21 @@ export async function attemptRecovery(root: FileSystemDirectoryHandle, options: 
     }
   }
 
+  // Playlists other software left on the stick as plain files (.m3u, Serato crates, ...), added
+  // under their own folder; the library's own playlists are never touched. See setlists.ts.
+  let setLists: SetListOutcome | undefined;
+  if (best?.library && best.library.tracks.length > 0) {
+    try {
+      setLists = await recoverSetLists(root, best.library, { signal: options.signal });
+      if (setLists) {
+        best.library = setLists.db;
+        best.sidecarNotes.push(...setLists.notes);
+      }
+    } catch {
+      if (options.signal?.aborted) throw new DOMException('Stopped.', 'AbortError');
+    }
+  }
+
   const advice: string[] = [];
   let summary: string;
 
@@ -448,6 +464,7 @@ export async function attemptRecovery(root: FileSystemDirectoryHandle, options: 
     } else {
       summary += ' Cue points and beat grids are not in this copy of the library, so the file has none; rekordbox will analyse the tracks again.';
     }
+    if (setLists) summary += ` ${setLists.sentence[0].toUpperCase()}${setLists.sentence.slice(1)}`;
   }
 
   const xml = best?.library
