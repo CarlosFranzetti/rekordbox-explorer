@@ -10,13 +10,25 @@
  * - There is no way to validate the result short of a CDJ. "It parses in our
  *   own reader" is not "a player accepts it in a booth."
  *
- * rekordbox XML is the format AlphaTheta document and support. Importing it
- * rebuilds the playlists *and* has rekordbox write both device databases itself,
- * reusing the analysis files already on the drive. Slower by one step, and
- * correct.
+ * rekordbox XML is the format AlphaTheta document and support
+ * (https://cdn.rekordbox.com/files/20200410160904/xml_format_list.pdf). Importing
+ * it rebuilds the playlists, and rekordbox then writes the device databases
+ * itself when the DJ exports to a drive.
+ *
+ * What is and is not known about analysis data (waveforms, beat grids, cues):
+ *
+ * - NOT verified: that rekordbox reuses the analysis (`ANLZ*.DAT/EXT`) files on
+ *   the drive after an XML import. Nothing in the XML points at those files, and
+ *   no one working on this has been able to import into rekordbox to see. Do not
+ *   promise a DJ that tracks will not be re-analysed.
+ * - Documented: the XML can carry a beat grid (`TEMPO`) and cue points / loops
+ *   (`POSITION_MARK`) per track. That is the only analysis data this file can
+ *   preserve, and it is written only when the source library supplied it
+ *   (`Track.cues` / `Track.beatGrid`). Without them a track imports with no cues
+ *   and no grid. Output is UNVERIFIED against rekordbox itself.
  */
 
-import type { RekordboxDatabase, Playlist, Track } from '@/types/rekordbox';
+import type { RekordboxDatabase, Playlist, Track, TrackCue, TrackTempo } from '@/types/rekordbox';
 
 /**
  * XML 1.0 cannot represent most control characters at all - not even escaped -
@@ -92,15 +104,149 @@ function ratingAttribute(rating: number | undefined): number {
   return Math.min(255, Math.round(value));
 }
 
-function trackElement(t: Track, volumeName: string): string {
-  return (
+/**
+ * A tempo change smaller than this many BPM is float noise, not a tempo change.
+ * Output carries two decimals, so half a hundredth is the finest step that can
+ * even be written.
+ */
+const BPM_EPSILON = 0.005;
+
+/**
+ * Reduce a beat grid to the points where the tempo actually changes.
+ *
+ * Sources hand us a point per beat (thousands at a constant tempo), but rekordbox
+ * `TEMPO` elements are tempo *changes*: "More than two TEMPO can exist for each
+ * track" (pyrekordbox XML docs). The first valid entry is always kept, with the
+ * `beatInBar` it came with, and an entry is kept again only when its BPM differs
+ * from the last kept one by at least {@link BPM_EPSILON}. Entries with a
+ * non-finite or negative time, or a non-positive BPM, are skipped.
+ */
+export function compressBeatGrid(grid: readonly TrackTempo[]): TrackTempo[] {
+  const kept: TrackTempo[] = [];
+  for (const g of grid) {
+    if (!g || !Number.isFinite(g.timeMs) || g.timeMs < 0) continue;
+    if (!Number.isFinite(g.bpm) || g.bpm <= 0) continue;
+    const last = kept[kept.length - 1];
+    if (!last || Math.abs(g.bpm - last.bpm) >= BPM_EPSILON) kept.push(g);
+  }
+  return kept;
+}
+
+/** What `toRekordboxXmlWithReport` wrote, and what it had to leave out. */
+export interface XmlCueReport {
+  /** Cue and loop `POSITION_MARK`s written (loops are counted in `loopsWritten` too). */
+  marksWritten: number;
+  loopsWritten: number;
+  /** Tracks that got at least one `TEMPO`. */
+  gridsWritten: number;
+  tempoPointsWritten: number;
+  /** Cues or grid entries left out: NaN/negative time, beyond the track, bad hot cue number. */
+  dropped: number;
+  /** Loop ends pulled back to the track end, or loops turned into plain cues. */
+  clamped: number;
+}
+
+const seconds = (ms: number): string => (ms / 1000).toFixed(3);
+
+/**
+ * Hot cue slots written. The XML spec documents only A-C (Num 0-2):
+ * https://pyrekordbox.readthedocs.io/en/latest/formats/xml.html ("Hot Cue: A=0,
+ * B=1, C=2; Memory Cue: -1"). Real exports show Num="3" too (an Engine DJ
+ * community post quoting a rekordbox XML: https://community.enginedj.com/t/rekordbox-import-hotcue-offset/46395/).
+ * NOTHING found confirms Num above 3. rekordbox has eight hot cue slots (A-H), so
+ * 0-7 are written and anything higher is dropped and counted rather than guessed.
+ */
+const MAX_HOT_NUM = 7;
+
+/** A cue may sit this far past the stated length: `TotalTime` is whole seconds. */
+const DURATION_SLACK_S = 1;
+
+function markLines(t: Track, report: XmlCueReport): string[] {
+  const limitMs =
+    t.duration && t.duration > 0 && Number.isFinite(t.duration)
+      ? (t.duration + DURATION_SLACK_S) * 1000
+      : Infinity;
+  const marks: { ms: number; line: string }[] = [];
+
+  for (const c of t.cues ?? ([] as TrackCue[])) {
+    if (!c || !Number.isFinite(c.timeMs) || c.timeMs < 0 || c.timeMs > limitMs) {
+      report.dropped++;
+      continue;
+    }
+    let num = -1;
+    if (c.kind === 'hot') {
+      const n = (c.hotCueNumber ?? 0) - 1;
+      if (!Number.isInteger(n) || n < 0 || n > MAX_HOT_NUM) {
+        report.dropped++;
+        continue;
+      }
+      num = n;
+    }
+    let end: number | undefined;
+    if (c.loopEndMs !== undefined) {
+      if (Number.isFinite(c.loopEndMs)) {
+        const e = Math.min(c.loopEndMs, limitMs);
+        if (e > c.timeMs) end = e;
+      }
+      if (end === undefined || end !== c.loopEndMs) report.clamped++;
+    }
+    // Red/Green/Blue: only seen on hot cues of Type 0 in real exports
+    // (the Engine DJ community post above: Num 0-3 carry them, the memory cue
+    // does not). The official format list does not mention them, so they are
+    // written only there, and only when the cue has a colour.
+    const byte = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
+    const colour =
+      c.kind === 'hot' && end === undefined && c.rgb && c.rgb.every((v) => Number.isFinite(v))
+        ? ` Red="${byte(c.rgb[0])}" Green="${byte(c.rgb[1])}" Blue="${byte(c.rgb[2])}"`
+        : '';
+    const line =
+      `      <POSITION_MARK Name="${esc(c.comment)}" Type="${end === undefined ? 0 : 4}"` +
+      ` Start="${seconds(c.timeMs)}"${end === undefined ? '' : ` End="${seconds(end)}"`}` +
+      ` Num="${num}"${colour}/>`;
+    marks.push({ ms: c.timeMs, line });
+    report.marksWritten++;
+    if (end !== undefined) report.loopsWritten++;
+  }
+  marks.sort((a, b) => a.ms - b.ms);
+  return marks.map((m) => m.line);
+}
+
+function tempoLines(t: Track, report: XmlCueReport): string[] {
+  const grid = t.beatGrid ?? [];
+  const kept = compressBeatGrid(grid);
+  report.dropped += countInvalid(grid);
+  if (kept.length > 0) {
+    report.gridsWritten++;
+    report.tempoPointsWritten += kept.length;
+  }
+  return kept.map(
+    (g) =>
+      `      <TEMPO Inizio="${seconds(g.timeMs)}" Bpm="${g.bpm.toFixed(2)}"` +
+      ` Metro="4/4" Battito="${g.beatInBar}"/>`,
+  );
+}
+
+/** Entries `compressBeatGrid` skips as unusable, as opposed to merging as redundant. */
+function countInvalid(grid: readonly TrackTempo[]): number {
+  let n = 0;
+  for (const g of grid) {
+    if (!g || !Number.isFinite(g.timeMs) || g.timeMs < 0 || !Number.isFinite(g.bpm) || g.bpm <= 0) n++;
+  }
+  return n;
+}
+
+function trackElement(t: Track, volumeName: string, report: XmlCueReport): string {
+  const open =
     `    <TRACK TrackID="${t.id}" Name="${esc(t.title)}" Artist="${esc(t.artist)}"` +
     ` Album="${esc(t.album)}" Genre="${esc(t.genre)}" Kind="${kindOf(t.filePath)}"` +
     ` TotalTime="${Math.round(t.duration || 0)}"` +
     ` AverageBpm="${t.bpm ? t.bpm.toFixed(2) : ''}"` +
     ` Year="${t.year ?? ''}" Rating="${ratingAttribute(t.rating)}"` +
-    ` Location="${location(volumeName, t.filePath)}"/>`
-  );
+    ` Location="${location(volumeName, t.filePath)}"`;
+  const children = [...tempoLines(t, report), ...markLines(t, report)];
+  // Tracks with nothing to carry keep the original self-closing form exactly.
+  if (children.length === 0) return `${open}/>`;
+  return `${open}>\n${children.join('\n')}\n    </TRACK>`;
 }
 
 function playlistNodes(pl: Playlist, indent: number, out: string[]): void {
@@ -136,12 +282,28 @@ export interface XmlOptions {
 
 /** Serialise a library as a rekordbox XML document. */
 export function toRekordboxXml(db: RekordboxDatabase, opts: XmlOptions): string {
+  return toRekordboxXmlWithReport(db, opts).xml;
+}
+
+/** As {@link toRekordboxXml}, also reporting how many cues and grids were written or dropped. */
+export function toRekordboxXmlWithReport(
+  db: RekordboxDatabase,
+  opts: XmlOptions,
+): { xml: string; report: XmlCueReport } {
+  const report: XmlCueReport = {
+    marksWritten: 0,
+    loopsWritten: 0,
+    gridsWritten: 0,
+    tempoPointsWritten: 0,
+    dropped: 0,
+    clamped: 0,
+  };
   const out: string[] = [];
   out.push('<?xml version="1.0" encoding="UTF-8"?>');
   out.push('<DJ_PLAYLISTS Version="1.0.0">');
   out.push('  <PRODUCT Name="rekordbox" Version="6.0.0" Company="AlphaTheta"/>');
   out.push(`  <COLLECTION Entries="${db.tracks.length}">`);
-  for (const t of db.tracks) out.push(trackElement(t, opts.volumeName));
+  for (const t of db.tracks) out.push(trackElement(t, opts.volumeName, report));
   out.push('  </COLLECTION>');
   out.push('  <PLAYLISTS>');
   out.push(`    <NODE Type="0" Name="ROOT" Count="${db.playlists.length}">`);
@@ -149,7 +311,7 @@ export function toRekordboxXml(db: RekordboxDatabase, opts: XmlOptions): string 
   out.push('    </NODE>');
   out.push('  </PLAYLISTS>');
   out.push('</DJ_PLAYLISTS>');
-  return out.join('\n') + '\n';
+  return { xml: out.join('\n') + '\n', report };
 }
 
 /** Count the track references a document will contain, for reporting. */
