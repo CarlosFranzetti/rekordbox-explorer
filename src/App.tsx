@@ -14,9 +14,9 @@ import NotFound from "./pages/NotFound";
 // The editor branch makes a different promise again.
 const DRIVE_PROTECTION =
   "Your music files were not touched. This app writes to a drive only when you press Back up now, " +
-  "Restore or Delete in Backups, or have switched on automatic backups. If one of those was running: " +
-  "a backup only counts once it has been read back and checked, so a half-finished one is ignored, " +
-  "and a restore always saves what was on the drive first. After reloading, open Backups to see " +
+  "Restore or Delete in Backups, or Save the rescue to this drive, or have switched on automatic backups. " +
+  "If one of those was running: a backup or a rescue only counts once it has been read back and checked, " +
+  "so a half-finished one is ignored, and a restore always saves what was on the drive first. After reloading, open Backups to see " +
   "what is on the drive.";
 
 const App = () => (

@@ -41,22 +41,26 @@ the phone's doing and stays on the phone.
 Nothing else is stored in your browser; the live build uses no IndexedDB.
 
 **What it writes to your USB drive.** By default, nothing: a drive is opened read-only. It writes
-only if you switch automatic backups on or press a button in **Backups**, and then only:
+only if you switch automatic backups on, press a button in **Backups**, or press **Save the rescue to
+this drive** (or **Save to a drive** for a rescue zip), and then only:
 
 | Where on the drive | What | When |
 |---|---|---|
 | `RBXPLORER_BACKUPS/` and `PIONEER/rekordbox/RBXPLORER_SAFETY/` | Copies of `export.pdb`, `exportExt.pdb`, and — when the drive has them — `exportLibrary.db` with its `-wal` and `-shm` (backups), each with a small `backup.json`, and, only if you turned on **Keep cue points and beat grids with each backup**, an `analysis.zip` of your tracks' analysis files (cue points and beat grids) | Automatic backups on, or **Back up now** |
+| `RBXPLORER_BACKUPS/RESCUE_<date>/` | A rescued library: `library.xml`, `WHAT-TO-DO.txt`, `report.txt`, `rescue.json` (the rescue's verdict and library, and a checksum of each file). A backup of the library files as they were is made first, as above | Only when you press **Save the rescue to this drive**, or **Save to a drive** after opening a rescue zip |
 | `WHATTODOIFTHISWENTTOSHIT.txt` at the drive root | Plain-text instructions for restoring by hand | Whenever a backup is made, deleted or restored |
 | `PIONEER/rekordbox/` library files: `export.pdb`, `exportExt.pdb`, `exportLibrary.db`, `exportLibrary.db-wal`, `exportLibrary.db-shm` | The ones in the backup you chose are replaced with its copies; a leftover `exportLibrary.db-wal` / `-shm` that the backup does not have is removed | Only when you confirm **Restore this backup**; what was there is saved as a new backup first |
 
-It deletes files only inside the two backup folders (old backups, or one you delete) — plus, in a
+It deletes files only inside the two backup folders (old backups, or one you delete, or a rescue
+folder that did not check out after saving) — plus, in a
 restore, a leftover `exportLibrary.db-wal` / `-shm` that the chosen backup does not have (saved
 first), and, if a restore fails its check on a drive that had no library file there before, the
 half-written file that restore itself had just created. It never
 writes to your music, your artwork or your original analysis files (the `analysis.zip` is a copy of them), and it writes to the OneLibrary
 database only when you confirm a restore of a backup that holds it. Backups
 stay on the drive; the app never uploads them — **Download as .zip** saves a copy to your own
-computer, and that is the only way one leaves the drive.
+computer, and that is the only way one leaves the drive. A rescue zip is likewise made in your
+browser and saved to your own computer; nothing is uploaded.
 
 **The editor build** (the `for-later` branch, not currently deployed to the live site) adds
 two more, because it can write playlists back to a stick:
