@@ -8,7 +8,7 @@ what failed first, and which beliefs were wrong before they were right.
 If you only read one file, read `memorystate.md`. Read this one when something there looks
 arbitrary and you want to know why.
 
-**Last dumped:** 2026-10-26
+**Last dumped:** 2026-12-05 (evening, b0.9)
 
 ---
 
@@ -340,3 +340,80 @@ fine — only previewing it in the browser is not possible"* rather than "decode
 | `research_playlistHelp.md` | Full `.pdb` format reference |
 | `trd.md` · `prd.md` | Architecture · product scope |
 | `CLAUDE.md` | The rules an agent must not break |
+
+## 11. The evening of 2026-12-05 — b0.9: keys, volume, keyboard access, backup safety
+
+Version is `0.9.0-beta` ("b0.9", nearing 1.0). 695 tests in 60 files, build clean, as given in the
+session brief; not re-run by the documentation pass. Curated versions: `memorystate.md` §1x–§1aa.
+
+### Shortcut keys — the reasoning behind the table
+
+- **Method.** List what five players (Apple Music, iTunes, QuickTime Player, Plex, Winamp) bind for
+  the same jobs, count, and let the web players break ties. Space = play/pause 3 of 5; Enter plays
+  the selection 3 of 5. Apple Music and iTunes agree on Ctrl/Cmd+arrows (track, volume), Ctrl/Cmd+L
+  (reveal), Ctrl/Cmd+F (search), Ctrl/Cmd+. (stop). YouTube supplies K, J/L, M, / and ?.
+- **Sources read:** support.apple.com guides for Music (Mac and Windows), iTunes for Windows,
+  QuickTime Player for Mac; support.plex.tv "configuration and usage options"; support.google.com
+  YouTube answer 7631406. **Winamp** came from a fan site (mywinamp.com): say "unverified". VLC,
+  Spotify and foobar2000 were **not** checked. Plex desktop documents media keys only, so its Up/Down
+  volume claim in the `shortcuts.ts` header comment is not backed by the page that was read.
+- **Up/Down.** QuickTime and Winamp put volume on bare Up/Down. The list needs them. So volume moved
+  to Apple's modified arrows. **Space is not bound on a row** — Enter plays — because Space is
+  play/pause everywhere else and a row that sometimes meant "play this one" would make the key
+  unpredictable.
+- **Why Ctrl/Cmd+F.** The table draws only the visible rows (`memorystate.md` §1o). The browser's find
+  would search a page that contains a fraction of the library and report "not found" for a track that
+  is there. `preventDefault` on the event suppresses it. It is the only browser-owned key taken.
+  Ctrl/Cmd+W/T/N/R, function keys and all Alt combinations are returned as `null`.
+- **Letters as fallbacks.** N, P, G, K, J, L, / exist so that when a browser keeps Cmd+Left/Right
+  (history) or Ctrl/Cmd+L (address bar) the action is still reachable. Not tried on Safari or Firefox.
+- **Not adopted:** Winamp's Z X C V B row; media keys (`navigator.mediaSession` is not implemented);
+  shuffle/repeat (do not exist).
+- **One table.** `SHORTCUTS` (15 actions) and `LIST_KEYS` (what the table handles itself) feed the
+  help sheet; `actionFor(KeyLike)` is pure and tested as a table; `shouldIgnore(target, action)`
+  holds the typing rules (range inputs keep arrows only; buttons, links, column headers keep Space).
+- **The listener.** `usePlayerShortcuts` stores handlers in a ref and binds once on `window`; it bails
+  on `defaultPrevented`, `isComposing`, and any `[role="dialog"][aria-modal="true"]` in the document.
+  Rebinding on each position tick would be wasteful and could drop a key press landing in between.
+- **The ordering bug.** While wiring, a `useCallback` listed in its dependency array a `const`
+  declared later in the same hook. The array is evaluated when the call runs, so it hit the
+  temporal dead zone and the component threw at render. The lint rule (missing dependency) is what
+  suggested the dependency. Caught before it shipped. Rule: declare before use.
+- **Doc drift noticed.** `TrackTable.tsx` has a comment "Enter and Space play"; the code plays on
+  Enter only (and says why, a few lines down). `docs/SHORTCUTS.md` is referenced by `CLAUDE.md`'s
+  new rule but was absent from the tree when written.
+
+### The browser check
+
+17 keyboard checks in headless Chromium, served by `scripts/serve-production.cjs` (production headers
+and CSP, own port, `LANG=C.UTF-8`). One reported failure was the test's fault: the track under test
+was the **last row**, so "next track" correctly did nothing and the check read that as a failure.
+Choosing a track that is not last fixed the check; no app change. What it does not show: Safari,
+Firefox, a Mac keyboard, a real screen reader, or any audible output (the checks read the engine's
+playing state).
+
+### Volume
+
+- Decoded audio: a `GainNode` per `AudioContext` (cached in a `WeakMap`), connected to the
+  destination; changes use `setTargetAtTime(level, now, 0.015)` to avoid clicks. Native: `audio.volume`,
+  also set when a fresh `<audio>` element is made. A ref holds `muted ? 0 : volume` so a node created
+  later starts at the right level.
+- If `ctx.createGain` is not a function, audio goes straight to `ctx.destination`: full level beats
+  silence.
+- Persisted in `localStorage` as `rekordbox-volume`; every read and write is inside `try/catch`.
+- The slider and mute button are `hidden sm:flex`: phones have hardware buttons and the row is full.
+
+### Keyboard access and the modal
+
+`ui/modal.tsx` replaced hand-rolled overlays. It portals into `<body>` and marks every other body
+child `inert`, so the dialogs need no knowledge of it; focus goes to the title, cycles with Tab,
+Escape closes, focus returns to the opener. Rows are focusable with a roving tab stop; Enter plays;
+handled keys are `preventDefault`'d but never `stopPropagation`'d so the shortcut listener can see
+that something nearer already dealt with the key.
+
+### Backup safety
+
+See `CLAUDE.md` §Backups for the rules. The incident shape that motivated it: a checksum only proves
+the copy matches the source, and a zero-byte source matches perfectly. `library-health.ts` now judges
+the source; verdicts are written into `backup.json` as `health`; rotation, the ceiling and restore
+all consult it. Pinned by `library-safety.test.ts`.

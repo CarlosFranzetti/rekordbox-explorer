@@ -10,12 +10,19 @@
 [What it does](#what-it-does) ·
 [Player compatibility](#will-my-player-read-it) ·
 [Auditioning](#auditioning-tracks) ·
+[Keyboard shortcuts](#keyboard-shortcuts) ·
 [When a drive dies](#when-a-drive-dies) ·
 [Thank you, testers](#thank-you-beta-testers) ·
 [Project state](#project-state) ·
 [Support it](#support-the-project)
 
 </div>
+
+**Version b0.9 (beta), nearing 1.0.** What stands between this and 1.0 is not features but
+proof. Not yet verified: a physical iPhone, a physically damaged stick, importing a recovered XML
+into rekordbox, cue points read from real analysis or Engine files, audible output (playback was
+checked only as "the engine reports playing"), and the shortcuts on Safari, Firefox or a Mac
+keyboard. See the [changelog](CHANGELOG.md).
 
 ---
 
@@ -37,18 +44,19 @@ machine.
 | 🔀 **Points an XML at a new drive** | Moved your music, or carrying a collection from Mac to PC? Rewrites the track locations in a rekordbox XML and touches nothing else. |
 | 📄 **PDF setlists** | Printable, respects your visible columns. |
 | 🎛️ **Tells you the truth about hardware** | Which players will read this drive, and which will not. |
+| ⌨️ **Keyboard shortcuts and volume** | Space plays, arrows seek, `?` lists the rest. A volume slider and mute in the player. [Details](#keyboard-shortcuts). |
 | 🌗 **Readable in a dark booth** | Four themes, font scaling, works on a phone. |
 
 ## Quick start
 
 1. Plug in your rekordbox USB.
-2. Open the app and click **Select USB or Folder**, then pick the drive's root.
+2. Open the app and click **Open USB**, then pick the drive's root.
 
 | Browser | What you can open | Auditioning |
 |---|---|---|
 | **Chrome, Edge, Opera** (desktop) | The whole drive | ✅ straight off the stick |
 | **Firefox, Safari** (desktop) | The whole drive. The browser words its prompt as an "upload" — it is not one; the files are read in place and never leave your computer. | ✅ straight off the stick |
-| **iPhone, iPad** | `export.pdb` on its own: tap **Open my library**, then `PIONEER` → `rekordbox` → `export.pdb`. Or **Play some tracks**. | ✅ tap a track, then **Add audio** and pick its file — or several at once |
+| **iPhone, iPad** | `export.pdb` on its own: tap **Open export.pdb**, then `PIONEER` → `rekordbox` → `export.pdb`. Or **Play music**. | ✅ tap a track, then **Add audio** and pick its file — or several at once |
 | **Android** | Whichever of the above the browser supports; the app checks and offers it | ✅ |
 
 **Why a phone is not offered the whole drive first.** An iPhone copies every file you pick into
@@ -83,13 +91,15 @@ both libraries can live on the same stick.
 
 ## Auditioning tracks
 
-For library browsing and playback in one step, choose **Open USB library & music**
+For library browsing and playback in one step, choose **Open USB**
 and select the USB drive itself. The app automatically looks in
 `PIONEER/rekordbox/export.pdb` and reads audio from that same drive. This requires
 browser support for folder selection; no second audio permission picker is needed.
 
-Double-click a row (single tap on a phone) and it plays from the stick. The queue is
-whatever is on screen, so skip forward and back follow your current sort and filter.
+Press Enter on a row, or double-click it (single tap on a phone), and it plays from the stick.
+The queue is whatever is on screen, so skip forward and back follow your current sort and
+filter. The player has a volume slider and mute, remembered between visits; it is hidden on a
+narrow screen, where the phone's own volume buttons do the job.
 
 On a computer, if you opened only `export.pdb`, the library prompts you to **Choose USB folder**.
 Select the USB drive or its `Contents` folder once, before playing any tracks. If you skip
@@ -113,6 +123,29 @@ Support is **probed at runtime**, not assumed from the file extension: which for
 browser refuses depends on the build, not just the brand, and the failure mode of guessing
 wrong is silence.
 
+## Keyboard shortcuts
+
+Press `?` in the app for the sheet. The keys are the ones Apple Music, iTunes, QuickTime, Plex and
+the web players have in common. `Ctrl` is `⌘` on a Mac.
+
+| Key | Does |
+|---|---|
+| `Space` or `K` | Play / pause |
+| `Ctrl`+`→` / `←`, or `N` / `P` | Next / previous track |
+| `→` / `←` · `Shift`+`→` / `←` (or `L` / `J`) | Seek 5 s · seek 30 s |
+| `0` | Back to the start of the track |
+| `Ctrl`+`↑` / `↓` · `M` | Volume · mute |
+| `Ctrl`+`.` | Stop and close the player |
+| `Ctrl`+`F` or `/` | Search the library |
+| `Ctrl`+`L` or `G` | Go to the track that is playing |
+| `↑` `↓` `Enter` `PgUp` `PgDn` `Home` `End` | Move through the list, play the selected track |
+
+Keys are ignored while you type in a field and while a window is open. `Ctrl`+`F` replaces the
+browser's find on purpose (the list draws only the rows on screen, so the browser cannot see the
+library). A browser may keep `Ctrl`+`L` and `⌘`+`←`/`→` for itself; `G`, `N` and `P` always work.
+No media keys, shuffle or repeat yet. Checked in headless Chromium only. Full list, reasons and
+caveats: [`docs/SHORTCUTS.md`](docs/SHORTCUTS.md).
+
 ## When a drive dies
 
 Pull a stick without ejecting and rekordbox's databases can stop mid-write. A stick usually
@@ -130,11 +163,11 @@ What you can try, and what each one cannot do:
 
 | Route | Where | What it does | Honest limits |
 |---|---|---|---|
-| **Search the drive for another copy** | **Recovery** in the sidebar footer, or on the damaged-library screen. Whole drive, any desktop browser. | Looks at `export.pdb`, OneLibrary (and its journal and `-wal`), an Engine DJ library, and the backups this app made on the drive; rebuilds from the healthiest. Where the legacy database's own index is broken it also reads it by scanning every page, and adds the set lists your players recorded (HISTORY). Then it reads the analysis files in `PIONEER/USBANLZ` and adds cue points and beat grids to the library it recovered. | Read-only; produces a rekordbox **XML**, not a drive. A page scan can bring back playlists or tracks you had deleted. Cue points come back only if the analysis files (or an Engine library) survived, and they are matched by where each music file sits — move the music and they do not match. |
-| **Recover from the database files** | **Library will not open? Recover playlists from the database files** on the opening screen. Works on a phone. | You pick the small library files one at a time — `export.pdb`, `exportLibrary.db`, Engine's `m.db` — and the same recovery reads them. | Only what is in the files you pick. Not tried on a physical phone. |
-| **Rebuild from the music files** | **Rebuild from files**, beside Recovery. Whole drive, computer only. | Reads each track's tags and the analysis files in `PIONEER/USBANLZ`, and builds a collection **with cue points, hot cues, loops and beat grids**. | **No playlists** — those lived only in the database. Optionally one playlist per folder, which is your folder layout, not your playlists. Cue points come back only where the analysis files survive. |
+| **Search the drive for another copy** | **Search this drive for another copy** on the opening screen once a drive is open, **Recovery** in the sidebar footer, or the damaged-library screen. Whole drive, any desktop browser. | Looks at `export.pdb`, OneLibrary (and its journal and `-wal`), an Engine DJ library, and the backups this app made on the drive; rebuilds from the healthiest. Where the legacy database's own index is broken it also reads it by scanning every page, and adds the set lists your players recorded (HISTORY). Then it reads the analysis files in `PIONEER/USBANLZ` and adds cue points and beat grids to the library it recovered. | Read-only; produces a rekordbox **XML**, not a drive. A page scan can bring back playlists or tracks you had deleted. Cue points come back only if the analysis files (or an Engine library) survived, and they are matched by where each music file sits — move the music and they do not match. |
+| **Recover from the database files** | **Recover a damaged library** on the opening screen. Works on a phone. | You pick the small library files one at a time — `export.pdb`, `exportLibrary.db`, Engine's `m.db` — and the same recovery reads them. | Only what is in the files you pick. Not tried on a physical phone. |
+| **Rebuild from the music files** | **Rebuild from the music files**, beside Recovery. Whole drive, computer only. | Reads each track's tags and the analysis files in `PIONEER/USBANLZ`, and builds a collection **with cue points, hot cues, loops and beat grids**. | **No playlists** — those lived only in the database. Optionally one playlist per folder, which is your folder layout, not your playlists. Cue points come back only where the analysis files survive. |
 | **Restore a backup** | **Backups** in the sidebar footer, and on the error screen. Chrome or Edge on a computer. | Puts back a checked copy made by this app, saving what is on the drive first. | Only if automatic backups were on, or you pressed **Back up now**, before the drive broke. See below. |
-| **Point an XML at a new drive** | **Moved your music? Point a rekordbox XML at the new drive**, on the opening screen. Any browser, no drive needed. | Rewrites the track locations in an XML. See [Moving a library](#moving-a-library-to-another-drive). | Changes paths only. |
+| **Point an XML at a new drive** | **Point an XML at a new drive**, on the opening screen. Any browser, no drive needed. | Rewrites the track locations in an XML. See [Moving a library](#moving-a-library-to-another-drive). | Changes paths only. |
 
 **Whichever route you use, a recovered XML is imported on a computer**: in rekordbox, Preferences →
 Advanced → Database → rekordbox xml, then drag the playlists across. Recovery never writes to your
@@ -168,10 +201,17 @@ a OneLibrary on the drive exactly as it is.
   the history. Every copy is read back and checked against its SHA-256 before it counts.
 - **Several backups**, newest first, 10 by default (3 to 20). Old ones are deleted only after a
   new one has been checked, and never the one just made.
+- **A copy proves a match, not that the library was any good**, so every backup is also judged on
+  its own. If the library looks wrong (empty, unreadable, or well under the track count of your
+  last sound backup), it is still copied as evidence, **nothing older is deleted**, and Backups
+  says what looks wrong. At the 20-backup ceiling, such a backup is refused rather than pushing a
+  good one out. Each backup in the list shows its verdict.
 - **Restore this backup** asks first, says which files it will replace, saves what is on the
   drive now as a new backup, checks the restored files by reading them back, and puts the old
   ones back if that check fails. A backup that fails its checksum is refused and the library
-  on the drive is left alone. Restoring a OneLibrary backup that has no `-wal`/`-shm` removes
+  on the drive is left alone. So is one whose library is **worse than what is on the drive** (an
+  empty or damaged copy over a working library); the only way past is a separate
+  **Restore it anyway** step that spells out the consequence. Restoring a OneLibrary backup that has no `-wal`/`-shm` removes
   a leftover one from the drive (after saving it), so an old journal is not applied over the
   restored library.
 - **Download as .zip**, so a copy can live somewhere that is not the drive — both copies are on
@@ -202,7 +242,7 @@ A rekordbox collection XML lists every track by absolute path. Move the music, r
 drive, or carry the XML from a Mac to a PC, and rekordbox imports your playlists with every
 track missing.
 
-**Moved your music? Point a rekordbox XML at the new drive**, on the opening screen, reads
+**Point an XML at a new drive**, on the opening screen, reads
 the XML, shows you where its tracks currently live and how many are under each location,
 and rewrites the front of those paths — `D:/Music/` to `E:/DJ/`, `/Volumes/OLD/` to
 `/Volumes/NEW/`. You download a new file; **the original is not modified**, and everything
@@ -240,7 +280,7 @@ it contains your whole library. If a file is needed, we will ask.
 
 Waveforms and cue points on the scrubber (the data is already on every stick, and the app can now
 read the analysis files — it just does not draw them yet), lock-screen
-and headphone-button control, keyboard shortcuts, total playlist time, and — the big one —
+and headphone-button control, shuffle and repeat, total playlist time, and — the big one —
 **building playlists from a phone**. Which of these matters to you is exactly the feedback
 we are asking for. The full list is in [`roadmap.md`](roadmap.md).
 
@@ -270,6 +310,10 @@ report** — it is the one thing that was missing when the editor was rolled bac
 | [`memorystate.md`](memorystate.md) | Current state, decisions with reasons, landmines. **Start here.** |
 | [`memory.md`](memory.md) | The full context dump behind it — what was tried, what failed first, which beliefs were wrong. Read when something above looks arbitrary. |
 | [`roadmap.md`](roadmap.md) | What's missing, and which branch each item belongs on |
+| [`CHANGELOG.md`](CHANGELOG.md) | What changed, by date |
+| [`docs/SHORTCUTS.md`](docs/SHORTCUTS.md) | Every key, why it was chosen, what was and was not checked |
+| [`docs/RELEASE-1.0.md`](docs/RELEASE-1.0.md) | The checks, with hardware, that stand between b0.9 and 1.0 |
+| [`docs/transcripts/`](docs/transcripts/README.md) | The working conversation behind these releases, with private details removed |
 | [`docs/MOBILE-PLAYLISTS.md`](docs/MOBILE-PLAYLISTS.md) | Making playlists from a phone: what blocks it, three routes, and when a native app is and is not worth it |
 | [`database.md`](database.md) | Which Pioneer databases we read/write and why — the case for and against each |
 | [`research_playlistHelp.md`](research_playlistHelp.md) | Full `.pdb` format reference and the corruption analysis |
@@ -282,7 +326,7 @@ report** — it is the one thing that was missing when the editor was rolled bac
 npm install
 npm run dev      # http://localhost:8080
 npm run build
-npm test
+npm test         # 695 tests in 60 files on main
 ```
 
 React 18 · Vite · TypeScript · Tailwind · shadcn/ui. No backend, no accounts. The binary

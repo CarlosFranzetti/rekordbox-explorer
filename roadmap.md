@@ -1,10 +1,13 @@
 # Roadmap
 
+**Current release: b0.9** (beta 0.9, `0.9.0-beta`) on `main`, 2026-12-05. Version 1.0 is gated
+on the hardware checks in [`docs/RELEASE-1.0.md`](docs/RELEASE-1.0.md), not on more features.
+
 Every item says **which branch it belongs on**. Two branches are live:
 
 | Branch | What it is | Deploys? |
 |---|---|---|
-| **`main`** | The stable **viewer** + current icon set. What production serves. | Production — builds and promotes automatically (the old Instant-Rollback pin is lifted; see `memorystate.md` §1) |
+| **`main`** | The stable **viewer**, plus the audition player, shortcut keys, recovery routes, and on-drive backups and restore. What production serves. | Production — builds and promotes automatically (the old Instant-Rollback pin is lifted; see `memorystate.md` §1) |
 | **`for-later`** | The parked **editor** release: PDB writer, backups, commit pipeline, device registry, exports, parser rewrite, 276 tests. | Preview — auto-deploys to `rekordbox-explorer-git-for-later-carlosfranzettis-projects.vercel.app` |
 
 Two other remote branches are dead weight: `claude/rekordbox-playlist-export-7wndye`
@@ -15,10 +18,61 @@ branch-specific — pushing a brand-new branch succeeds and deleting that same b
 later fails identically. The GitHub MCP server has `create_branch` and `list_branches` but
 no delete-branch tool, and there is no `gh` CLI or direct API access. Re-tested 2026-09-10.
 
-**Rule:** anything touching the write path, the editor, backups, or the device registry
-goes on **`for-later`**. Only low-risk viewer work and docs go on **`main`**.
+**Rule:** anything touching the playlist write path (PDB writer, `commit.ts`), the editor, or
+the device registry goes on **`for-later`**. Low-risk viewer work, docs, and the backup vault
+and restore (`src/lib/usb/{fs,backup,auto-backup,library-health,recovery-note}.ts`) go on
+**`main`** — port their fixes back to `for-later` (P2). This line used to say backups belong on
+`for-later`; they have been on `main` since 2026-12-04 (`CLAUDE.md` §Branch rule).
 
 Full deployment topology, protection settings, and analytics state: `memorystate.md` §1b.
+
+---
+
+## Toward 1.0 → `main`
+
+What stands between b0.9 and 1.0 is **verification by a person with hardware**, not code. Each
+item has a ten-minute procedure and a pass condition in `docs/RELEASE-1.0.md`:
+
+- [ ] A physical iPhone (phone-first opening screen, waiting panel, recover from picked files).
+- [ ] A physically damaged stick through Search the drive.
+- [ ] A recovered XML imported into rekordbox — playlists, cues, grids.
+- [ ] Cue attachment from real `USBANLZ` files that contain cues; `engine-blobs.ts` on a real
+      Engine library with cues.
+- [ ] Audible output. Every playback check so far is "the engine reports playing".
+- [ ] Shortcut keys on Safari, Firefox and a Mac keyboard (checked in headless Chromium only).
+- [ ] Backups and restore on a real USB stick on Windows and macOS (see Backups below).
+
+The editor on `for-later` is **not** part of 1.0. It stays parked until P0 is done.
+
+## Done — the b0.9 record (`main`, 2026-12-04/05)
+
+Shipped and checked against `src/`. Each was an open item on this roadmap; the detail lives in
+`memorystate.md` and `CLAUDE.md`.
+
+- **Shortcut keys** — `src/lib/shortcuts.ts` (one table drives the handler and the help sheet),
+  `usePlayerShortcuts.ts`, `ShortcutsHelp.tsx`. Space/K play-pause; Ctrl/Cmd+←/→ or N/P track;
+  ←/→ 5 s, Shift+←/→ or J/L 30 s, 0 to the start; Ctrl/Cmd+↑/↓ volume, M mute, Ctrl/Cmd+. stop;
+  Ctrl/Cmd+F or / search; Ctrl/Cmd+L or G go to the playing track; ? the sheet. Ignored while
+  typing, during IME composition, and under a modal. Chosen as the keys Apple Music, iTunes,
+  QuickTime, Plex and Winamp (Winamp unverified) share, with YouTube breaking ties. Ctrl/Cmd+F
+  replaces the browser's find on purpose (the list draws only visible rows). G, N and P are the
+  fallbacks where a browser keeps Ctrl/Cmd+L or Cmd+←/→. Headless Chromium only. (Was P9.)
+- **Volume control** — gain node for decoded audio, `audio.volume` for native; slider and mute in
+  `PlayerBar`, hidden on narrow screens; remembered under `rekordbox-volume`. (Was two P9 items.)
+- **Keyboard access** — `src/components/ui/modal.tsx` (focus trap, Escape, focus returns to the
+  opener); track rows are focusable (`data-track-row`) with roving focus, Enter plays, PageUp/Down,
+  Home/End; Space is left to the player. Double-click is no longer the only way to play. This is
+  `main`'s own work, not a backport of `for-later`'s accessibility fixes (P2).
+- **Backup safety** — `src/lib/usb/library-health.ts` is the one judge of a library; every
+  snapshot records `health`; a doubtful library is copied but nothing is rotated out; at 20
+  backups a doubtful manual/automatic backup is refused (`BackupRefusedError`); a restore that
+  would leave a worse library is refused (`RestoreRefusedError`) unless the DJ takes the separate
+  "Restore it anyway" step. `library-safety.test.ts`.
+- **The 2026-12-05 recovery and phone work** — phone-first opening screen, damaged-library
+  diagnosis, recover from picked files, page-scan salvage with HISTORY lists, cues and grids in the
+  XML, Engine cues, `USBANLZ` attach, Rebuild from the music files, OneLibrary in backups, recovery
+  from this app's own backups, the four-row opening screen, and an independent tester's findings.
+  `memorystate.md` §1r–§1w; ticked in P2 and P8 below.
 
 ---
 
@@ -76,9 +130,18 @@ when the library changed, and truthful drive-write messaging everywhere. See `me
 - [ ] A OneLibrary-only backup is restorable but is **not offered as a recovery source**:
       `attemptRecovery` reads only a snapshot's `export.pdb`. Decrypt and read the snapshot's
       `exportLibrary.db` too. → `main`
+- [x] **Backup safety** — health verdicts, the doubt rule for every snapshot, refusal at the
+      ceiling, restore refuses a worse library. Done on `main` 2026-12-05; see the b0.9 record above.
+- [ ] **Cue-point backup archive** — copy `PIONEER/USBANLZ` into the vault so cues survive with
+      the library. Attempted, **unfinished, not merged**; nothing in `src/lib/usb/` touches
+      `USBANLZ` today. → `main`
 - [ ] Port the `main` hardening back to `for-later` (`fs.ts` abort-not-close, `restoreBackup`
-      rollback, `isDriveReachable`, and now the OneLibrary set, format version 2 and
-      `findLibrariesInVaults`) before that branch's editor re-lands. → `for-later`
+      rollback, `isDriveReachable`, and now the OneLibrary set, format version 2,
+      `findLibrariesInVaults`, and `library-health.ts` with `BackupRefusedError` /
+      `RestoreRefusedError`) before that branch's editor re-lands. → `for-later`
+- [ ] **Owner question:** rename `WHATTODOIFTHISWENTTOSHIT.txt`? If it changes, `recovery-note.ts`,
+      `CLAUDE.md`, README, PRIVACY and SECURITY change with it, and the old name must still be
+      recognised on drives that already carry it. → *needs a decision*
 
 ## P1 — Earn trust in the write path → `for-later`
 
@@ -106,6 +169,7 @@ when the library changed, and truthful drive-write messaging everywhere. See `me
 | Try the phone flow on a **physical iPhone**: the phone-first opening screen, the waiting panel, recovery from picked files, and whether `picksAreCopied()` is true on real iOS and iPadOS. Verified only in an emulated profile and by tests. `memorystate.md` §1s. | *needs the user* |
 | ~~**An iPhone looked hung when a stick was picked**~~ — done on `main` 2026-12-05. iOS copies every picked file before the page is told (webkit.org/b/228683); the opening screen now offers the library file and a few tracks first, says what is being waited for, and the library view no longer asks a phone to connect the USB folder. §1s. | done on `main` |
 | ~~**A damaged `export.pdb` loaded as "Successfully loaded 0 tracks"**~~ — done on `main` 2026-12-05 (`library-damage.ts`); an intact OneLibrary is shown instead when the drive has one. §1t. | done on `main` |
+| **Port the b0.9 player and backup work to `for-later`** — none of it is there: shortcut keys (`lib/shortcuts.ts`, `hooks/usePlayerShortcuts.ts`, `ShortcutsHelp.tsx`, the `LibraryView` wiring); volume and mute (`useAudition`, `PlayerBar`, the `rekordbox-volume` key); keyboard access (`ui/modal.tsx`, roving focus and `data-track-row` in `TrackTable`, `FileBrowser`, the tool dialogs, with `*.keyboard.test.tsx`) — reconcile with `for-later`'s own accessibility work rather than keeping two; backup safety (`usb/library-health.ts`, `BackupRefusedError`, `RestoreRefusedError`, the `health` field, the Restore-it-anyway step, `library-safety.test.ts`). | `for-later` |
 | **Port the 2026-12-04/05 work to `for-later`.** `for-later` has **none** of it (checked against `origin/for-later` `d9ad833`). Must come over: `lib/device.ts` + the phone-first `LandingScreen`/`picking` state; `lib/library-damage.ts`; **the `assessPdb` fix in `recovery/assess.ts` — `for-later` still measures against `next_unused_page`** and will call healthy libraries truncated; `lib/anlz/`; `lib/tags/`; `recovery/{from-files,pdb-salvage,rebuild,rebuild-tags,engine-blobs}.ts` and the cue-aware `engine.ts`/`xml.ts`; `TrackCue`/`TrackTempo` in `types/rekordbox.ts`; `RecoverFromFilesDialog`, `RebuildFromDriveDialog`, `RecoveryReportView`; the `real/` fixture with its licence; the OneLibrary backup set (`usb/backup.ts` format 2, `auto-backup.ts`, `findLibrariesInVaults`) and `kind: 'backup'` in `recovery/index.ts`. Port the *tests* with each module — the real-export test is the one that matters. | `for-later` |
 | ~~**Recovery from a legacy or OneLibrary source carried no cue points.**~~ Done on `main` 2026-12-05 (`bedeb85`): `attach-analysis.ts` reads `PIONEER/USBANLZ` and attaches cues and grids to the winning library, matching the analysis file's audio path to `Track.filePath`. **Still open:** it matches by path only, so a drive whose music was moved since analysis matches nothing; `export.pdb` rows carry an `analyze_path` naming the analysis folder, which `Track` and the parser do not read. Not run against a real drive with cues. | `main` |
 | **Rebuild cannot run on a phone** — it needs the whole drive, which a phone copies first (§1s). Nothing offers cues to someone with only an iPhone. Whether any route can is open. | `main` |
@@ -116,7 +180,7 @@ when the library changed, and truthful drive-write messaging everywhere. See `me
 | ~~Parser test coverage on `main`~~ — `rekordbox-parser.test.ts` exists (2026-12-04, §1n) and `real-export.test.ts` reads a real file (2026-12-05, §1v). | done on `main` |
 | Upload `og-image.png` as GitHub social preview | *repo setting* |
 | ~~**Promote the pinned Vercel deployment**~~ — the Instant-Rollback pin is lifted and pushes auto-promote again; production verified current 2026-09-01 | done |
-| **Enable Web Analytics** — `<Analytics />` is mounted on both branches but the project has it off, so every beacon is dropped. Not doable from an agent container: `get_web_analytics` returns `404 Web Analytics not found` and the Vercel MCP surface has no toggle. One dashboard click, no redeploy needed. | *Vercel setting* |
+| **Enable Web Analytics** — `<Analytics />` is mounted on both branches but the project has it off, so every beacon is dropped. Not doable from an agent container: `get_web_analytics` returns `404 Web Analytics not found` and the Vercel MCP surface has no toggle. One dashboard click, no redeploy needed. Until it is on, **no usage figure exists** — none may be written in any doc, release note or pitch. | *Vercel setting* |
 | **Delete the two dead branches** — `claude/rekordbox-playlist-export-7wndye` and `zz-delete-probe`. Blocked by the proxy's `HTTP 403` on ref deletion; see the note at the top of this file. | *repo setting* |
 | Deployment Protection — resolved, no action needed: production domain is public, all previews and branch aliases are SSO-gated and `noindex`. See `memorystate.md` §1b. | *Vercel setting* |
 | Bundle: `main`'s main chunk is 509 KB (168 KB gzipped) now that jsPDF is lazy, `for-later`'s is ~560 KB — code-split the dialogs | both |
@@ -124,7 +188,10 @@ when the library changed, and truthful drive-write messaging everywhere. See `me
 | ~~Mobile layout is broken on `main`~~ — **not a bug.** The `Sheet` drawer on `for-later` was the regression and has been reverted: playlists and the full column set are visible on a phone, same layout as desktop. Pinned by `LibraryView.mobile.test.tsx`. | done 2026-08-27 |
 | ~~**`main` never got the column half of that decision**~~ — it kept a `MOBILE_COLUMNS` array collapsing a phone to Title/Artist/Album, and had no pinning test. Caught 2026-10-26 by rendering at 390px; fixed and pinned the same day. | done 2026-10-26 |
 | ~~**No musical Key column**~~ — done on `main` 2026-10-26: column after BPM, sorts numerically so Camelot runs 2A before 10A, hides/shows, and prints. **`for-later` still needs the table column, the sort case and the Settings toggle**; its exporters already carry key. | `for-later` |
-| Accessibility fixes (currently only on `for-later`) | consider backporting to `main` |
+| ~~Accessibility fixes (currently only on `for-later`)~~ — **`main` now has its own keyboard access** (b0.9 record above): modal focus trap, focusable rows, Enter plays. What remains is reconciling the two branches' versions during the port, and a screen-reader pass nobody has done. | `for-later` (reconcile) |
+| **Truncated MP3 ends silently** (independent tester). A rescued file shorter than its header claims stops with no message; say the file is cut short. | `main` |
+| **No "no music here" note in some folder cases** (independent tester). Picking a folder with no playable audio can leave an empty list with nothing said. | `main` |
+| **Total playing time for the visible list** — left over from the old P9 shortcuts item. | `main` |
 | ~~**Lazy-load `jspdf`** — eager top-level import, ~400 KB in the main chunk for a feature most sessions never use~~ — done 2026-10-26: main chunk 911 KB → 491 KB; jsPDF and autotable load on the first export | `main` |
 | ~~Scaffold bloat on `main`: 42 dead modules, 35 unused packages, the scaffold's component-tagger plugin~~ — done 2026-08-14 | `main` |
 | Correct the Rescue-tab promise in `recovery-note.ts:115` — the on-drive note describes a drive-scan feature the tab does not implement | `for-later` |
@@ -233,7 +300,8 @@ smaller `exportExt.pdb`. Full write-up in `memorystate.md` §1f.
       export (`memorystate.md` §1v, 2026-12-05) — the fixture builder in `assess.test.ts` now
       models a real table list.
 - [ ] **Serato and Traktor as further sources.** Same premise as Engine: another
-      library on the same stick that was not open when it died.
+      library on the same stick that was not open when it died. (Serato's route is one of the
+      researched routes below and needs the same decision.)
 - [ ] **Carve unallocated space** for a previous `export.pdb`. exFAT does not zero
       freed blocks, so the old database often still exists. Needs raw block access,
       which a browser cannot do — a desktop-tier feature.
@@ -260,11 +328,24 @@ smaller `exportExt.pdb`. Full write-up in `memorystate.md` §1f.
       bytes it has read so far (`bytesRead` is already reported). Measured nowhere on a real
       stick.
 
-## P9 — Audition player → **shipped on both branches**
+### Researched routes awaiting the owner's choice — **needs a decision, not planned work**
+
+Each was researched on 2026-12-05. None is built, none is scheduled, and none should be started
+until the owner picks. All would stay read-only and end in rekordbox XML, like every route above.
+
+| Route | What it would bring back | Status |
+|---|---|---|
+| **OneLibrary WAL replay** — apply a committed `exportLibrary.db-wal` to the decrypted `.db` in memory | Changes rekordbox committed to the WAL but never checkpointed into the database | *needs a decision* |
+| **rekordbox 7.3+ `DeviceLibBackupPreMerge`** | The library files rekordbox keeps before it updates a connected device. Today recovery only *tells* the DJ about it: the advice text in `recovery/index.ts` places it in the computer's `Pioneer/rekordbox6` application-data folder, from which files can be picked. Where it can appear (stick or computer) should be settled before building | *needs a decision* |
+| **Serato data inside the audio files** | Cue points stored in the music's own tags, independent of any database | *needs a decision* |
+| **Engine rollback journal** | The pre-transaction pages of an Engine `m.db` cut off mid-write. Today a `-journal` is only noted, not applied | *needs a decision* |
+| **Engine v1 / `hm.db`** | Older Engine libraries, and `hm.db` (Engine's history). Today only `Engine Library/Database2/m.db` is read; `from-files.ts` accepts a picked `hm.db` but nothing reads it | *needs a decision* |
+
+## P9 — Audition player → **shipped on both branches; `main` is well ahead** (see the P2 port rows)
 
 A transport pinned to the bottom, modelled on the RA-NYC PlayerBar. Double-click
-a row on desktop, single tap on mobile. The queue is whatever is on screen, so
-next/previous follow the current sort and filter.
+a row on desktop, single tap on mobile, or Enter on a focused row (`main`). The queue is whatever
+is on screen, so next/previous follow the current sort and filter.
 
 - [x] Two engines: `<audio>` for what the browser decodes, Web Audio for the rest
 - [x] **Runtime capability probing** (`formats.ts`) rather than a hardcoded list.
@@ -300,13 +381,20 @@ next/previous follow the current sort and filter.
       iPhone this only works if the analysis files are picked too.
 - [ ] Cue-point markers on the scrubber, same source (`PCOB`/`PCO2` are read; see P3 for the
       real-file caveat).
-- [ ] Remember volume across sessions.
-- [ ] Media Session API so the OS lock screen and headphone buttons work.
-- [ ] **Volume / gain control.** There is none — playback is at system volume.
+- [x] ~~Remember volume across sessions.~~ Done on `main` (b0.9): localStorage `rekordbox-volume`.
+- [ ] **Media keys** — `navigator.mediaSession` so the keyboard's play/next keys, the OS lock
+      screen and headphone buttons work. Not implemented; nothing in `src/` calls it. → `main`
+- [x] ~~**Volume / gain control.**~~ Done on `main` (b0.9): gain node for decoded audio,
+      `audio.volume` for native, slider and mute in `PlayerBar` (hidden on a phone, which has
+      hardware buttons), Ctrl/Cmd+↑/↓ and M.
+- [ ] **Shuffle and repeat.** Neither exists. → `main`
+- [ ] **Queue editing** — the queue is the list on screen; there is no "play next" or reorder. → `main`
 - [x] **Works without the File System Access API** (`main`, 2026-12-01): a whole drive via
       a directory input in Firefox and Safari; on a phone, **Add audio** matches picked
       files to tracks by name. Never silent — the bar always says why there is no sound.
-- [ ] Keyboard shortcuts (space, arrows) and total playing time for the visible list.
+- [x] ~~Keyboard shortcuts (space, arrows)~~ — done on `main` (b0.9 record above). Headless
+      Chromium only; Safari, Firefox and a Mac keyboard are on the 1.0 list. Total playing time
+      for the visible list is still open (P2).
 - [ ] Remember added audio between visits, so a phone user does not re-pick every time.
       Needs IndexedDB and a size cap; ask before building.
 
@@ -353,7 +441,8 @@ apply to. Full explanation and reasoning in `docs/OPEN-SOURCE.md`.
 - [ ] `CODE_OF_CONDUCT.md` (GitHub generates the Contributor Covenant for you)
 - [x] ~~Credit the reverse-engineering prior art in the README~~ — done; the README's
       Credits section names Deep Symmetry's crate-digger, @henrybetts and @flesniak
-- [ ] Tag `v0.2.0` and cut a GitHub Release
+- [ ] Tag the b0.9 release (`0.9.0-beta`) and cut a GitHub Release; tag 1.0 only once
+      `docs/RELEASE-1.0.md` passes
 
 ---
 

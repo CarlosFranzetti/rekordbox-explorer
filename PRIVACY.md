@@ -36,7 +36,7 @@ the phone's doing and stays on the phone.
 
 | Where | What | How to clear |
 |---|---|---|
-| `localStorage` | Theme, text size, column layout, and your backup choices (whether automatic backups are on, how many to keep) | Clear site data in your browser |
+| `localStorage` | Theme, text size, column layout, player volume (`rekordbox-volume`), and your backup choices (whether automatic backups are on, how many to keep) | Clear site data in your browser |
 
 Nothing else is stored in your browser; the live build uses no IndexedDB.
 

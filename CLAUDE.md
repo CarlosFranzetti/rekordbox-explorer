@@ -43,7 +43,7 @@ jsPDF · react-qr-code · Vitest. **No backend.**
 | `src/components/LibraryView.tsx` | Sidebar + track table |
 | `src/components/PlaylistSidebar.tsx` | Playlist tree, settings, theme/font |
 | `src/components/TrackTable.tsx` | Resizable, sortable, drag-and-drop columns |
-| `src/components/PlayerBar.tsx` | Audition transport, floating at the bottom |
+| `src/components/PlayerBar.tsx` | Audition transport and volume (volume hidden below `sm`), floating at the bottom |
 | `src/components/AppErrorBoundary.tsx` | Crash screen. The static boot screen in `index.html` covers what it cannot. |
 | `src/components/RelocateXmlDialog.tsx` · `src/lib/xml-relocate.ts` | Re-root track locations in a rekordbox XML |
 | `src/lib/virtual-fs.ts` | Read-only directory handle over a directory input — Firefox, Safari |
@@ -68,7 +68,10 @@ jsPDF · react-qr-code · Vitest. **No backend.**
 | `src/lib/zip.ts` | Stored-only ZIP writer for "Download as .zip" |
 | `src/test/fixtures/memory-fs.ts` | In-memory File System Access API with fault injection (full drive, unplugged, corrupt writes) |
 | `src/hooks/useRekordbox.ts` | Loading, File System Access API, state |
-| `src/hooks/useAudition.ts` | Playback state, two engines, the play queue |
+| `src/hooks/useAudition.ts` | Playback state, two engines, the play queue, volume (gain node for decoded audio, `audio.volume` for native; key `rekordbox-volume`) |
+| `src/lib/shortcuts.ts` · `src/hooks/usePlayerShortcuts.ts` · `src/components/ShortcutsHelp.tsx` | Shortcut keys: the one table, the single window listener, the `?` sheet. See §Shortcut keys |
+| `src/lib/usb/library-health.ts` | The one judge of a library (`judgeLibrary`, `doubtAbout`, `compareForRestore`, `snapshotVerdict`). See §Backups |
+| `src/components/ui/modal.tsx` | Shared dialog shell: `role="dialog"`/`aria-modal`, focus trap, Escape, `inert` background, focus back to the opener |
 | `src/hooks/useSettings.ts` | localStorage preferences |
 | `src/types/rekordbox.ts` | Track, Playlist, RekordboxDatabase |
 
@@ -296,6 +299,28 @@ hardcoded list is wrong on somebody's machine and the failure mode is silence.
 - **Leave the padding around the seek row alone.** The handle is 18px with a 3px ring,
   so its hit area nearly fills its row; without the gap, a thumb aiming for the
   scrubber lands on the play button.
+
+## Shortcut keys (`src/lib/shortcuts.ts`)
+
+Keys come from what Apple Music, iTunes, QuickTime, Plex and Winamp share, with web players
+(YouTube) breaking ties. Do not break these:
+
+- **One table.** `SHORTCUTS` drives the handler and the `?` sheet. Add a key there, never in a
+  component's own `onKeyDown` for a window-wide action.
+- **Bare Up/Down and Space are never bound on a row.** Up/Down belong to the list (volume is
+  Ctrl/Cmd+Up/Down); Space is the player's play/pause, Enter plays a row.
+- **Ignore while typing, composing, or a modal is open** (`shouldIgnore`, `isComposing`,
+  `aria-modal` dialog present, `defaultPrevented`). A range input keeps its arrows; a focused
+  button keeps Space.
+- **Never take a browser-owned key** (Ctrl/Cmd+W, T, N, R, function keys, any Alt combination).
+  The one exception is **Ctrl/Cmd+F**: the table draws only visible rows, so the browser's find
+  cannot see the library. Every modified key has a plain-letter fallback (G, N, P) because a
+  browser may keep Ctrl/Cmd+L and Cmd+Left/Right.
+- **Declare before use.** A `useCallback` dependency that names a `const` declared later in the
+  hook throws at render; lint's missing-dependency warning invites exactly that. Move the
+  declaration up.
+- **Keep `docs/SHORTCUTS.md` in step** with the table.
+- Not verified: Safari, Firefox, a Mac keyboard. No media keys, shuffle or repeat.
 
 ## XML relocation (`src/lib/xml-relocate.ts`)
 
