@@ -21,8 +21,10 @@ when something here looks arbitrary and you want to know why.
 | **`for-later`** | The full playlist-**editor** release, parked and unmerged, kept in step with every `main` feature above |
 | **PR #9** | Merged, then rolled back. History intact. |
 
-`main` builds clean and passes its suite: 569 tests in 52 files, from an actual `npx vitest run` on
-`b091143` on 2026-12-05 (`npm test` is the authority; a number here goes stale within a day).
+`main` passes its suite: 579 tests in 53 files, from an actual `npx vitest run` on `bedeb85` (plus
+documentation only) on 2026-12-05 (`npm test` is the authority; a number here goes stale within a
+day). One of four runs that day showed a single failing test that did not reproduce in the next two;
+which test was not captured — treat the suite as possibly timing-sensitive under load.
 `for-later` was recorded at 276 and was **not** re-run on 2026-12-05. A push to `main` reaches
 production only if it passes `tsc` as well as the tests — see §1w.
 
@@ -838,6 +840,20 @@ and how far it was verified. Every route ends in **rekordbox XML**, never an `ex
   `[inferred]`.
 
 ### Cue points, loops and beat grids in the recovery XML
+
+**Where the cues come from.** Three places: the source
+library itself (**Engine DJ**: `readEngineLibraryWithCues`); the drive's **`PIONEER/USBANLZ`**
+analysis files, **attached to whichever library won** (`attach-analysis.ts`, called at the end of
+`attemptRecovery`, merged 2026-12-05 as `bedeb85`); or Rebuild (below), where there is no library at
+all. `export.pdb` and OneLibrary carry no cues of their own, so a salvaged legacy library gets its
+cues from `USBANLZ` or not at all. Attachment matches an analysis file's stamped audio path (`PPTH`)
+to `Track.filePath`; where a track already has cues from its source they are kept and never merged
+with a second set; if two analysis folders claim one audio file, the one with more cues wins. It
+never makes recovery fail: on any error the library comes back as it went in, and the report line
+("Analysis files on the drive: N read, M tracks matched; …") says how many matched. **Not done:**
+`export.pdb` track rows carry an `analyze_path` that names the analysis folder directly; `Track`
+does not carry it and the parser does not read it, so only the audio path is used — a drive whose
+music was moved or renamed since analysis will match nothing. Needs the whole drive (no phone).
 
 `src/lib/recovery/xml.ts` (`toRekordboxXmlWithReport`); `TrackCue` and `TrackTempo` on `Track`.
 

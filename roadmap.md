@@ -107,7 +107,7 @@ when the library changed, and truthful drive-write messaging everywhere. See `me
 | ~~**An iPhone looked hung when a stick was picked**~~ — done on `main` 2026-12-05. iOS copies every picked file before the page is told (webkit.org/b/228683); the opening screen now offers the library file and a few tracks first, says what is being waited for, and the library view no longer asks a phone to connect the USB folder. §1s. | done on `main` |
 | ~~**A damaged `export.pdb` loaded as "Successfully loaded 0 tracks"**~~ — done on `main` 2026-12-05 (`library-damage.ts`); an intact OneLibrary is shown instead when the drive has one. §1t. | done on `main` |
 | **Port the 2026-12-04/05 work to `for-later`.** `for-later` has **none** of it (checked against `origin/for-later` `d9ad833`). Must come over: `lib/device.ts` + the phone-first `LandingScreen`/`picking` state; `lib/library-damage.ts`; **the `assessPdb` fix in `recovery/assess.ts` — `for-later` still measures against `next_unused_page`** and will call healthy libraries truncated; `lib/anlz/`; `lib/tags/`; `recovery/{from-files,pdb-salvage,rebuild,rebuild-tags,engine-blobs}.ts` and the cue-aware `engine.ts`/`xml.ts`; `TrackCue`/`TrackTempo` in `types/rekordbox.ts`; `RecoverFromFilesDialog`, `RebuildFromDriveDialog`, `RecoveryReportView`; the `real/` fixture with its licence; the OneLibrary backup set (`usb/backup.ts` format 2, `auto-backup.ts`, `findLibrariesInVaults`) and `kind: 'backup'` in `recovery/index.ts`. Port the *tests* with each module — the real-export test is the one that matters. | `for-later` |
-| **Recovery from a legacy or OneLibrary source carries no cue points.** Cues come only from Engine DJ or from Rebuild; a salvaged `export.pdb` has its playlists but no cues, and Rebuild has cues but no playlists. Join the two by file path (also the P8 item below) so one XML has both. | `main` |
+| ~~**Recovery from a legacy or OneLibrary source carried no cue points.**~~ Done on `main` 2026-12-05 (`bedeb85`): `attach-analysis.ts` reads `PIONEER/USBANLZ` and attaches cues and grids to the winning library, matching the analysis file's audio path to `Track.filePath`. **Still open:** it matches by path only, so a drive whose music was moved since analysis matches nothing; `export.pdb` rows carry an `analyze_path` naming the analysis folder, which `Track` and the parser do not read. Not run against a real drive with cues. | `main` |
 | **Rebuild cannot run on a phone** — it needs the whole drive, which a phone copies first (§1s). Nothing offers cues to someone with only an iPhone. Whether any route can is open. | `main` |
 | **Import a recovered XML into rekordbox and see what arrives** — playlists, `POSITION_MARK`, `TEMPO`. Nobody has. Until then every XML this app writes is "documented format", not "verified import". Also settles whether rekordbox reuses the drive's ANLZ files. | *needs the user* |
 | **Hot cues above `Num="3"` and the `Red`/`Green`/`Blue` attributes are unconfirmed.** Export an XML from rekordbox with eight hot cues and coloured cues, and compare with `xml.ts`. | *needs the user* |
@@ -139,7 +139,7 @@ when the library changed, and truthful drive-write messaging everywhere. See `me
 
 - [~] **ANLZ reading** (`PIONEER/USBANLZ/**/*.DAT/.EXT/.2EX`) — **the reader exists on `main`**
       (`src/lib/anlz/`, 2026-12-05): beat grid, memory and hot cues, loops, phrases, the audio
-      path; cues from `.EXT` replace `.DAT`. Today only **Rebuild** uses it. **Not done:** show
+      path; cues from `.EXT` replace `.DAT`. Today only recovery uses it: **Rebuild**, and attaching cues to a recovered library. **Not done:** show
       cue points or a beat grid *in the viewer* (a track's detail, the player); the waveform
       preview is kept as raw bytes and not drawn; `PCOB`/`PCO2` have never been read from a real
       file with cues. → `main`
@@ -251,9 +251,10 @@ smaller `exportExt.pdb`. Full write-up in `memorystate.md` §1f.
       not the DJ's playlists). Whole drive only. `main`, 2026-12-05.
 - [x] **Recovery reads the app's own backups** (`kind: 'backup'`, `findLibrariesInVaults`) —
       `export.pdb` of the newest four verified snapshots. `main`, 2026-12-05.
-- [ ] Match tracks across sources by file path so a partial legacy library can be
-      merged with a healthy Engine one — or with Rebuild's cues — rather than one replacing
-      the other.
+- [x] Join cues to a recovered library by audio path — done for `USBANLZ` (`attach-analysis.ts`).
+- [ ] Match tracks across *sources* by file path so a partial legacy library can be
+      merged with a healthy Engine one rather than one replacing the other. Read
+      `analyze_path` from the track rows to match analysis folders without relying on `PPTH`.
 - [ ] A recovery source for a OneLibrary-only backup (see Backups above).
 - [ ] Tell the user how long Rebuild will take before it starts, from the file count and the
       bytes it has read so far (`bytesRead` is already reported). Measured nowhere on a real

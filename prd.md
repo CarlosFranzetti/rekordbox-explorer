@@ -66,7 +66,7 @@ status: `memorystate.md` §1u.
 
 | Route | For whom | Brings back | Cannot |
 |---|---|---|---|
-| Search the drive for another copy | Anyone with the drive in a computer | Playlists and tracks from the healthiest library: legacy (also read by page scan, plus HISTORY set lists), OneLibrary, Engine DJ, or a backup this app made. Cue points and grids from Engine. | Cue points from a legacy or OneLibrary source. A page scan can resurrect deleted rows. |
+| Search the drive for another copy | Anyone with the drive in a computer | Playlists and tracks from the healthiest library: legacy (also read by page scan, plus HISTORY set lists), OneLibrary, Engine DJ, or a backup this app made. Cue points and grids from Engine, or from the drive's analysis files (`USBANLZ`) attached by audio path. | Cue points where the analysis files did not survive or no longer match the music's paths. A page scan can resurrect deleted rows. |
 | Recover from picked database files | Someone on a **phone**, where the whole drive cannot be read | The same, from the few small library files they pick | Anything not picked; anything needing the audio or analysis files |
 | Rebuild from the music files | A drive whose database is gone but whose music and `USBANLZ` survive | Tags, cue points, hot cues, loops, beat grids | **Playlists, ratings, play counts** — they lived only in the database. Whole drive on a computer only. |
 | Restore a backup | Someone who turned on automatic backups or pressed **Back up now** first | The library exactly as it was, for the players directly, with no rekordbox needed (Chrome or Edge on a computer) | Anything not backed up |

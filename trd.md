@@ -68,6 +68,7 @@ imports below `hooks/`. No `DataView` above `lib/`.
 | `lib/recovery/pdb-salvage.ts` (`main`) | Reads `export.pdb` by scanning every page, ignoring the file's index. Also HISTORY set lists (types 11/12). Never throws. |
 | `lib/recovery/from-files.ts` (`main`) | Places individually picked files at drive paths inside a `virtual-fs` root so recovery runs on a phone. |
 | `lib/recovery/rebuild.ts` · `rebuild-tags.ts` (`main`) | Joins audio tags with `USBANLZ` analysis into a collection with cues and grids; optional folder-per-album playlists. |
+| `lib/recovery/attach-analysis.ts` · `anlz-files.ts` (`main`) | Reads `PIONEER/USBANLZ` and attaches cues and grids to a recovered library by audio path (`attachAnalysis`); `anlz-files.ts` is the walk/read/match code shared with `rebuild.ts`. Never throws; library returns unchanged on error. |
 | `lib/recovery/index.ts` | `attemptRecovery`: legacy, OneLibrary, Engine and `kind: 'backup'` sources; page-scan salvage via `applySalvage`; ranks and emits XML. |
 | `lib/anlz/` (`main`) | `parseAnlz`, `mergeAnlz` for `ANLZ0000.DAT/.EXT/.2EX`. See its README for what is read and what is not. |
 | `lib/tags/` (`main`) | `readTags(blob)` for MP3, AIFF, WAV, FLAC, M4A, Ogg. Reads headers only (`bytesRead`), via `FileReader`. |
@@ -169,8 +170,9 @@ is reported by name, with the note that the track still plays on a CDJ.
 
 ## 7. Testing
 
-`npm test`. On `main`, 569 tests in 52 files — from an actual `npx vitest run` on `b091143`,
-2026-12-05; run it rather than trust this number. `for-later` was last recorded at 276 and was not
+`npm test`. On `main`, 579 tests in 53 files — from an actual `npx vitest run` on `bedeb85`,
+2026-12-05; run it rather than trust this number. (One run in four that day had one failing test
+that did not reproduce; not identified.) `for-later` was last recorded at 276 and was not
 re-run on 2026-12-05. No network, no real drive. **`npm run build` type-checks the test files as
 well (`tsc -b` over `src`)**, and vitest does not: a type error in a test passes `npm test` and
 fails the build.
@@ -213,7 +215,7 @@ Three kinds of fixture do the heavy lifting:
 | `real-export.test.ts` (`main`) | The real export: parse, assessed healthy (not "85% written"), no damage warning, still caught when cut short or a chain page is blank, page scan equals chain walk, scan recovers it with the header index destroyed |
 | `recovery/assess.test.ts` | Truncated, unwritten, damaged, healthy — with a table list modelled on a real file |
 | `recovery/pdb-salvage.test.ts` (`main`) | 25 cases: damaged, truncated, duplicate (newest `sequence` wins), hostile, 50 MB of noise in bounded time. Synthetic pages only. |
-| `recovery/{from-files,from-backup,xml,xml-cues,engine-cues,engine-blobs,rebuild}.test.ts` (`main`) | Picked-file mapping and renamed duplicates; recovery from a vault snapshot; XML escaping and `POSITION_MARK`/`TEMPO`; Engine blobs built from the published descriptions (they prove agreement with those descriptions, not with a real library); rebuild join, collisions, folder playlists |
+| `recovery/{from-files,from-backup,xml,xml-cues,engine-cues,engine-blobs,rebuild,attach-analysis}.test.ts` (`main`) | Picked-file mapping and renamed duplicates; recovery from a vault snapshot; XML escaping and `POSITION_MARK`/`TEMPO`; Engine blobs built from the published descriptions (they prove agreement with those descriptions, not with a real library); rebuild join, collisions, folder playlists |
 | `anlz/anlz.test.ts` · `tags/*.test.ts` (`main`) | ANLZ sections and merge against synthetic files; tag formats and truncation, built in code (`tags/test-builders.ts`) |
 | `device.test.ts` (`main`) | `picksAreCopied()`: true for a touch device with no picker; false on desktop and on a touch device with the picker |
 | `components/{RecoverFromFilesDialog,RebuildFromDriveDialog}.test.tsx` (`main`) | The dialogs' states, plain-language wording |

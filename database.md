@@ -280,8 +280,10 @@ nothing. **Caveat, from the reader's own README: no real sample file with cues w
 ANLZ analysis and `rekordbox_anlz.ksy` in crate-digger.
 
 Why this matters for OneLibrary: rekordbox leaves OneLibrary's `cue` table empty (§4), so ANLZ is
-where a drive's cues are on *every* modern export. `main` reads them only in Rebuild
-(`recovery/rebuild.ts`); it does not yet show them in the viewer or draw the waveform (roadmap P9).
+where a drive's cues are on *every* modern export. `main` reads them in recovery only — Rebuild (`recovery/rebuild.ts`) and
+`attach-analysis.ts`, which adds cues and grids to a recovered library by matching `PPTH` to the
+track's path (`export.pdb` rows also carry an `analyze_path` naming the folder, which is not read);
+it does not yet show them in the viewer or draw the waveform (roadmap P9).
 Writing ANLZ stays out of scope.
 
 ## 8. History tables (`export.pdb` types 11 and 12)

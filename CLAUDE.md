@@ -58,6 +58,7 @@ jsPDF · react-qr-code · Vitest. **No backend.**
 | `src/lib/recovery/` | Damaged-drive recovery — read-only, XML out. `index.ts` (`attemptRecovery`), `assess.ts`, `engine.ts` + `engine-blobs.ts`, `pdb-salvage.ts`, `from-files.ts`, `rebuild.ts`, `xml.ts` |
 | `src/lib/library-damage.ts` | After a load, says what is wrong with a library that opened empty or short (built on `assessPdb`) |
 | `src/lib/device.ts` | `picksAreCopied()` — a phone copies every picked file first; decides what the opening screen offers first |
+| `src/lib/recovery/attach-analysis.ts` · `anlz-files.ts` | Attach `USBANLZ` cues and grids to a recovered library; the shared walk/read/match code Rebuild also uses |
 | `src/lib/anlz/` | Reader for `PIONEER/USBANLZ` analysis files: beat grid, cues, loops, phrases. Never throws. |
 | `src/lib/tags/` | Audio tag reader (MP3, AIFF, WAV, FLAC, M4A, Ogg). Reads headers only; reports `bytesRead`. |
 | `src/components/RecoveryDialog.tsx` · `RecoverFromFilesDialog.tsx` · `RebuildFromDriveDialog.tsx` · `RecoveryReportView.tsx` | The three recovery windows and their shared report |
@@ -181,7 +182,8 @@ All read-only; all end in rekordbox XML. Each is described in `memorystate.md` �
 
 1. **Search the drive** — `attemptRecovery(root)`: legacy `export.pdb`, OneLibrary (decrypted
    first), Engine `m.db`, and this app's own backups (`kind: 'backup'`, via
-   `findLibrariesInVaults`). Scored by playlists, then tracks.
+   `findLibrariesInVaults`). Scored by playlists, then tracks. Then `attach-analysis.ts` adds cues
+   and grids from `USBANLZ` to the winner (matched by audio path; never fails recovery).
 2. **Page-scan salvage** — `pdb-salvage.ts`, called from `applySalvage`. `export.pdb` only
    (`exportExt.pdb` reuses page-type numbers). Used **only where it finds more**; it can
    resurrect deleted rows. HISTORY set lists (types 11 and 12, decimal) are added whenever found.

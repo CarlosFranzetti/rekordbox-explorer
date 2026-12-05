@@ -59,6 +59,7 @@ bounded amount:
 | `tags/` | Never throws (trouble goes in `warnings`); reads headers only; every length is checked against the bytes present; each walk has a count bound, each tag a 1 MB cap, each file an 8 MB read budget |
 | `engine-blobs.ts` | Throws only `BlobError`, which callers catch; inflated size is checked against the stated length and an 8 MB cap; slot counts are capped. A bad blob costs one track its cues |
 | `from-files.ts` | Maps picked files to fixed drive paths; recognises by name then by magic bytes; nothing is executed or fetched |
+| `attach-analysis.ts` · `anlz-files.ts` | Nothing throws out and on any error the library returns as it went in; the walk is capped (200,000 analysis folders, depth 16) and a `.DAT`/`.EXT` over 4 MB is skipped; four reads at a time |
 | `rebuild.ts` | A file that throws on read is listed and skipped; the scan stops on an abort; a `.DAT`/`.EXT` far larger than a real one is skipped |
 
 Text from tags and cue comments goes into the recovery XML through the same escaper as everything
