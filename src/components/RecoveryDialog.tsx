@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { ReactNode } from 'react';
 import { LifeBuoy, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { attemptRecovery, type RecoveryReport } from '@/lib/recovery';
@@ -18,7 +19,14 @@ import { RecoveryReportView } from '@/components/RecoveryReportView';
  * which do write, are a separate window: backup/BackupsDialog.tsx.)
  */
 
-export function RecoveryDialog({ root }: { root: FileSystemDirectoryHandle | null }) {
+/** `trigger` replaces the built-in button: it is given the function that opens the dialog. */
+export function RecoveryDialog({
+  root,
+  trigger,
+}: {
+  root: FileSystemDirectoryHandle | null;
+  trigger?: (open: () => void) => ReactNode;
+}) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
@@ -56,6 +64,7 @@ export function RecoveryDialog({ root }: { root: FileSystemDirectoryHandle | nul
   }
 
   if (!open) {
+    if (trigger) return <>{trigger(() => setOpen(true))}</>;
     return (
       <Button
         variant="ghost"
