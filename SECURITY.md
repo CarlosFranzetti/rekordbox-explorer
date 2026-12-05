@@ -104,8 +104,13 @@ not belong in the client bundle.
 ## Permissions
 
 **`main` opens drives `mode: 'read'` unless automatic backups are switched on**, in which case
-the picker asks for `readwrite` once. Otherwise it asks only when a button in Backups is pressed.
-`createWritable` is called in one file, `src/lib/usb/fs.ts`, and only by `src/lib/usb/backup.ts`:
+the picker asks for `readwrite` once. Otherwise it asks only when a button in Backups, or **Save the
+rescue to this drive** / **Save to a drive** in the Rescue window, is pressed.
+`createWritable` is called in one file, `src/lib/usb/fs.ts`, and only by `src/lib/usb/backup.ts` and
+`src/lib/recovery/rescue-package.ts`. The rescue package writes only a new folder
+`RBXPLORER_BACKUPS/RESCUE_<timestamp>/` (`library.xml`, `WHAT-TO-DO.txt`, `report.txt`, `rescue.json`),
+after a verified `createBackup` snapshot; every file is read back and SHA-256 compared, and a folder
+that does not verify is removed (the only deletion it makes, inside the backup vault). `backup.ts`
 it writes inside `RBXPLORER_BACKUPS/` and `PIONEER/rekordbox/RBXPLORER_SAFETY/` (library copies, and, if the setting is on, an `analysis.zip` per snapshot; a restore never writes it back), the recovery note
 at the drive root, and — on a confirmed restore — the library files of the chosen backup in
 `PIONEER/rekordbox/`: an explicit allow-list of `export.pdb`, `exportExt.pdb`, `exportLibrary.db`,
@@ -113,10 +118,11 @@ at the drive root, and — on a confirmed restore — the library files of the c
 (plus, in a restore, a stale `exportLibrary.db-wal` / `-shm` the chosen backup does not have, only after
 it was snapshotted; and, when a restore fails verification on a drive that had no such file before, the
 file that restore had just created), and refuses snapshot names that are paths or manifests that name
-any other file. `src/lib/recovery/`, `src/lib/anlz/` and `src/lib/tags/` stay read-only: recovery,
+any other file. Apart from `rescue-package.ts`, `src/lib/recovery/`, `src/lib/anlz/` and `src/lib/tags/` stay read-only: recovery,
 Rebuild and the readers never open a file for writing, and the result is a download generated in the
 browser. (Checked 2026-12-05: `createWritable` appears only in `usb/fs.ts`; `removeEntry` only in
-`usb/fs.ts`, `usb/backup.ts` and the refusing `virtual-fs.ts`.)
+`usb/fs.ts`, `usb/backup.ts` and the refusing `virtual-fs.ts`; the `removeEntry` helper is also called by
+`recovery/rescue-package.ts` to remove its own unverified folder.)
 
 On **`for-later`**, drives are still picked read-only and write permission is requested only
 when the user first tries to save. Declining leaves the drive untouched.
@@ -126,6 +132,7 @@ when the user first tries to save. Declining leaves the drive untouched.
 Open a GitHub issue. If it involves data loss on **`for-later`**, include the drive's
 `WHATTODOIFTHISWENTTOSHIT.txt` and the `backup.json` from the relevant snapshot — those
 carry sizes and checksums and make the failure diagnosable. (`main` writes to a drive only for
-backups and an explicit restore; both are checksummed and the restore snapshots first.)
+backups, an explicit restore, and a rescue saved with its button; all are checksummed, and the
+restore and the rescue snapshot first.)
 
 Please do not include your actual `export.pdb`; it contains your file paths.

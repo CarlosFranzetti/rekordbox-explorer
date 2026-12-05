@@ -38,7 +38,7 @@ export async function describeLibraryDamage(file: Blob, trackCount: number): Pro
       empty,
       message:
         `The library file opened, but no tracks could be read from it. ${assessment.health === 'ok' ? 'It looks complete, yet it lists no tracks — it may be from an export that never finished.' : assessment.summary} ` +
-        `${MUSIC_IS_FINE} A stick usually carries more than one copy of the library, so the playlists can often be rebuilt: use “Recover a damaged library” below.`,
+        `${MUSIC_IS_FINE} A stick usually carries more than one copy of the library, so the playlists can often be rebuilt: use the Rescue button below.`,
     };
   }
   return {
@@ -72,6 +72,6 @@ export function describeUnreadableLibrary(reason: string): string {
       : 'It is not laid out the way a rekordbox database should be.';
   return (
     `The library file could not be read. ${why} ${MUSIC_IS_FINE} ` +
-    'The rest of the file, or another copy of the library on the drive, may still be readable: use “Recover a damaged library” below.'
+    'The rest of the file, or another copy of the library on the drive, may still be readable: use the Rescue button below.'
   );
 }

@@ -460,6 +460,30 @@ export function useRekordbox() {
     await openFolder(async () => rootHandle);
   }, [rootHandle, openFolder]);
 
+  // A library the Rescue window brought back, shown in the viewer so the DJ can
+  // look at it. Nothing is written: the drive is no different afterwards, and
+  // the toast says so, so nobody mistakes this for a fixed stick. `root` is the
+  // drive it came from (for playing the music), when there is one.
+  const openRescuedLibrary = useCallback(
+    (db: RekordboxDatabase, root: FileSystemDirectoryHandle | null) => {
+      if (root) {
+        setRootHandle(root);
+        setCurrentDirectory(root);
+        setDirectoryPath([root.name]);
+      }
+      setSelectedPlaylist(null);
+      setSearchQuery('');
+      setPicking(null);
+      setStatus({ type: 'valid', database: db, libraries: { hasLegacy: false, hasPlus: false } });
+      toast({
+        title: 'This is the rescued library',
+        description:
+          'It is shown here only. The library on the drive has not changed; to put it back for the players, follow WHAT-TO-DO.txt in the rescue.',
+      });
+    },
+    [toast]
+  );
+
   const addAudioFiles = useCallback((files: ArrayLike<File>) => {
     setLooseAudio((current) => addLooseFiles(current, files));
   }, []);
@@ -843,6 +867,7 @@ export function useRekordbox() {
     handleBrowseFilesInput,
     looseAudio,
     addAudioFiles,
-    reloadLibrary
+    reloadLibrary,
+    openRescuedLibrary
   };
 }

@@ -113,14 +113,18 @@ describe('LandingScreen on a computer', () => {
     expect(desc.textContent).toContain('PIONEER → rekordbox → export.pdb');
   });
 
-  it('puts the tools after the main rows, and only the two that need no drive', () => {
+  it('puts the tools after the main rows, rescue first, the single routes under Other ways', () => {
     const { container } = setup();
     const tools = container.querySelector('[data-landing="tools"]')!;
     expect(before(container.querySelector('[data-landing="jobs"]')!, tools)).toBe(true);
     expect([...tools.querySelectorAll('button[aria-labelledby]')].map(titleOf)).toEqual([
-      'Recover a damaged library',
+      'Rescue a drive',
+      'Recover from a rescue zip',
       'Point an XML at a new drive',
+      'Recover a damaged library',
     ]);
+    const other = tools.querySelector('[data-landing="other-ways"]')!;
+    expect(other.contains(row(container, 'Recover a damaged library')!)).toBe(true);
   });
 
   it('opens a tool dialog from its row', () => {
@@ -237,15 +241,17 @@ describe('LandingScreen when something did not open', () => {
     expect(mainRows(container)).toEqual(['Open USB', 'Open export.pdb', 'Play music']);
   });
 
-  it('with a drive open, offers the three drive tools first', () => {
+  it('with a drive open, offers Rescue this drive first, then the backups, the single routes under Other ways', () => {
     const { container } = setup({ status: error, rootHandle: fakeRoot });
     const tools = container.querySelector('[data-landing="tools"]')!;
     expect([...tools.querySelectorAll('button[aria-labelledby]')].map(titleOf)).toEqual([
+      'Rescue this drive',
+      'Recover from a rescue zip',
+      'Backups',
+      'Point an XML at a new drive',
       'Search this drive for another copy',
       'Rebuild from the music files',
-      'Backups',
       'Recover a damaged library',
-      'Point an XML at a new drive',
     ]);
   });
 

@@ -33,7 +33,7 @@
  * are actually present, and never throws out of the parsing helpers.
  */
 
-import { crc32, createZip, type ZipEntry } from '@/lib/zip';
+import { createZip, type ZipEntry } from '@/lib/zip';
 import { DRIVE_GONE_MESSAGE, classifyDriveError, describeDriveError, getDirectory } from './fs';
 
 export const ANALYSIS_DIR = ['PIONEER', 'USBANLZ'];
@@ -415,74 +415,6 @@ export async function collectAnalysis(
 
 /* ------------------------------------------------------------- ZIP reading */
 
-/**
- * Read the entries of a stored-only ZIP, from its central directory.
- *
- * What `createZip` writes, nothing more: stored entries, no ZIP64. Every offset
- * is checked against the bytes present, an entry whose CRC does not match is
- * left out and reported, and nothing here throws. This is how the archive is
- * read back - by the tests now, and by whatever reads cues out of it later.
- */
-export function readStoredZip(bytes: Uint8Array): {
-  entries: { path: string; data: Uint8Array }[];
-  problems: string[];
-} {
-  const entries: { path: string; data: Uint8Array }[] = [];
-  const problems: string[] = [];
-  if (bytes.length < 22) return { entries, problems: ['Too short to be a ZIP file.'] };
-  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-
-  let eocd = -1;
-  for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 22 - 65535); i--) {
-    if (v.getUint32(i, true) === 0x06054b50) {
-      eocd = i;
-      break;
-    }
-  }
-  if (eocd < 0) return { entries, problems: ['No ZIP directory found.'] };
-
-  const count = v.getUint16(eocd + 10, true);
-  let at = v.getUint32(eocd + 16, true);
-  const decoder = new TextDecoder();
-
-  for (let n = 0; n < count; n++) {
-    if (at + 46 > bytes.length || v.getUint32(at, true) !== 0x02014b50) {
-      problems.push('The ZIP directory ends early.');
-      break;
-    }
-    const method = v.getUint16(at + 10, true);
-    const crc = v.getUint32(at + 16, true);
-    const size = v.getUint32(at + 24, true);
-    const nameLen = v.getUint16(at + 28, true);
-    const extraLen = v.getUint16(at + 30, true);
-    const commentLen = v.getUint16(at + 32, true);
-    const local = v.getUint32(at + 42, true);
-    if (at + 46 + nameLen > bytes.length) {
-      problems.push('The ZIP directory ends early.');
-      break;
-    }
-    const path = decoder.decode(bytes.subarray(at + 46, at + 46 + nameLen));
-    at += 46 + nameLen + extraLen + commentLen;
-
-    if (method !== 0) {
-      problems.push(`"${path}" is compressed; only stored entries are read.`);
-      continue;
-    }
-    if (local + 30 > bytes.length || v.getUint32(local, true) !== 0x04034b50) {
-      problems.push(`"${path}" has no data where the directory says.`);
-      continue;
-    }
-    const start = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true);
-    if (start + size > bytes.length) {
-      problems.push(`"${path}" runs past the end of the file.`);
-      continue;
-    }
-    const data = bytes.subarray(start, start + size);
-    if (crc32(data) !== crc) {
-      problems.push(`"${path}" does not match its checksum.`);
-      continue;
-    }
-    entries.push({ path, data });
-  }
-  return { entries, problems };
-}
+// Moved to `src/lib/zip.ts`, beside the writer; re-exported so nothing that
+// imports it from here breaks.
+export { readStoredZip } from '@/lib/zip';

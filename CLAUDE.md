@@ -128,7 +128,12 @@ button in Backups is pressed: `RBXPLORER_BACKUPS/` and `PIONEER/rekordbox/RBXPLO
 (every snapshot twice), `WHATTODOIFTHISWENTTOSHIT.txt` at the root, and — on a confirmed
 Restore — the library files of the chosen snapshot in `PIONEER/rekordbox/`, from the allow-list
 `export.pdb`, `exportExt.pdb`, `exportLibrary.db`, `exportLibrary.db-wal`, `exportLibrary.db-shm`
-(`DATABASE_FILES` in `backup.ts`; a stale live `-wal`/`-shm` is also *removed*, see below). If you add a write anywhere else,
+(`DATABASE_FILES` in `backup.ts`; a stale live `-wal`/`-shm` is also *removed*, see below) — and, only when
+**Save the rescue to this drive** (or **Save to a drive** for a rescue zip) is pressed, a rescue package
+`RBXPLORER_BACKUPS/RESCUE_<timestamp>/` (`library.xml`, `WHAT-TO-DO.txt`, `report.txt`, `rescue.json`;
+`recovery/rescue-package.ts`), after a verified `createBackup` ("Before rescue"); every file read back and
+SHA-256 compared, an unverified folder removed. `RESCUE_` folders are skipped by vault listing, never
+rotated or restored. If you add a write anywhere else,
 you must update `App.tsx`, `index.html`, README, PRIVACY, SECURITY and the recovery note, or
 the app is lying to a DJ. Each rule below has a test in `backup.test.ts` / `auto-backup.test.ts` /
 `library-safety.test.ts`:
@@ -203,7 +208,14 @@ pulled loses its unflushed pages, the others are fine. That is a search problem.
   engine — `sqlite3` rejects a truncated file outright, the walker reads what
   survived. That is what made the original recovery possible.
 - Assess OneLibrary **after** decrypting; encryption hides blank pages.
-- Recovery is **read-only**. It never writes to the drive.
+- Recovery is **read-only**. It never writes to the drive. The one, explicit exception is the rescue
+  package (`rescue-package.ts`), written only when a DJ presses **Save the rescue to this drive**;
+  `rescueDrive` itself (`rescue.ts`) reads only.
+- **Rescue this drive** (`rescue.ts`, `RescueDialog.tsx`) is the main path: `attemptRecovery`, then
+  the rebuild when that gave no playlists or no tracks, each isolated, merged (richest library's
+  playlists; music-only tracks added; cues and grids fill gaps, never overwrite), one verdict in
+  everyday words, `details` for the trail. Drive writable → save to drive primary; otherwise the
+  zip. `LIBRARY_WRITERS` is a seam for a future player-readable writer; register nothing without a CDJ.
 - Output is **rekordbox XML only**. Never synthesise an `export.pdb` — see
   `xml.ts` for why, and do not "improve" this without a CDJ to test against.
 

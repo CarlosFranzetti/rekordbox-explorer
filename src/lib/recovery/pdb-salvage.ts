@@ -476,65 +476,34 @@ function walkChains(
   return reached;
 }
 
-/* --------------------------------------------------------------------- main */
-
-function emptyResult(pageSize: number, inferred: boolean, notes: string[]): SalvageResult {
-  return {
-    database: { tracks: [], playlists: [] },
-    pages: { total: 0, valid: 0, blank: 0, unreadable: 0, byType: {}, reachedOnlyByScan: 0 },
-    rows: { tracks: 0, playlists: 0, playlistEntries: 0, superseded: 0, undecodable: 0 },
-    historyPlaylists: 0,
-    pageSize,
-    pageSizeInferred: inferred,
-    notes,
-  };
+/** A valid data page, wherever it sits: in a whole file, or lifted out of a carved fragment. */
+interface PageRef {
+  view: DataView;
+  start: number;
+  header: PageHeader;
 }
 
-const plural = (n: number, one: string, many: string) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
-
-export function salvagePdb(bytes: Uint8Array): SalvageResult {
-  try {
-    return salvage(bytes);
-  } catch {
-    // Never throw out of a recovery path. This is a last resort; every read below is bounded.
-    return emptyResult(DEFAULT_PAGE_SIZE, true, [
-      'This file could not be read as a rekordbox library. Nothing was found in it. Your drive was not changed.',
-    ]);
-  }
+interface RowMaps {
+  tracks: Newest<RawTrack>;
+  artists: Newest<NamedRow>;
+  albums: Newest<NamedRow>;
+  genres: Newest<NamedRow>;
+  keys: Newest<NamedRow>;
+  labels: Newest<NamedRow>;
+  nodes: Newest<RawNode>;
+  entries: Newest<RawEntry>;
+  historyLists: Newest<NamedRow>;
+  historyEntries: Newest<RawEntry>;
+  undecodable: number;
+  rowCapHit: boolean;
 }
 
-function salvage(bytes: Uint8Array): SalvageResult {
-  const length = bytes.length;
-  const view = new DataView(bytes.buffer, bytes.byteOffset, length);
-
-  if (length < 512) {
-    return emptyResult(DEFAULT_PAGE_SIZE, true, [
-      length === 0
-        ? 'The file is empty, so there is nothing to salvage.'
-        : `The file is only ${plural(length, 'byte', 'bytes')} long, too small to hold a library. There is nothing to salvage.`,
-    ]);
-  }
-
-  const { size: pageSize, inferred } = choosePageSize(view, length);
-  const notes: string[] = [];
-
-  // Slot 0 is the file header [ksy: "The first block has a header that establishes the block size"].
-  const slots = Math.ceil(length / pageSize);
-  const total = Math.max(0, slots - 1);
-  const pages: PageClass[] = new Array(total);
-  const stats: SalvagePageStats = { total, valid: 0, blank: 0, unreadable: 0, byType: {}, reachedOnlyByScan: 0 };
-
-  for (let i = 0; i < total; i++) {
-    const cls = classifyPage(bytes, view, (i + 1) * pageSize, pageSize);
-    pages[i] = cls;
-    if (cls.kind === 'valid') {
-      stats.valid++;
-      stats.byType[cls.header.type] = (stats.byType[cls.header.type] ?? 0) + 1;
-    } else if (cls.kind === 'blank') stats.blank++;
-    else stats.unreadable++;
-  }
-
-  // ---- rows
+/**
+ * Decode the rows of data pages. `strict` is for carved fragments, where a page's place in
+ * a file proves nothing: rows must then look like what this build knows rekordbox writes
+ * (see `strictOk`), because there is no table directory to vouch for them.
+ */
+function decodeRows(refs: PageRef[], pageSize: number, strict: boolean): RowMaps {
   const tracks = new Newest<RawTrack>();
   const artists = new Newest<NamedRow>();
   const albums = new Newest<NamedRow>();
@@ -549,13 +518,11 @@ function salvage(bytes: Uint8Array): SalvageResult {
   let decoded = 0;
   let rowCapHit = false;
 
-  for (let i = 0; i < total && !rowCapHit; i++) {
-    const page = pages[i];
-    if (page.kind !== 'valid' || !page.isData) continue;
-    const { header } = page;
+  for (const ref of refs) {
+    if (rowCapHit) break;
+    const { header, view, start } = ref;
     const type = header.type;
     if (type > TYPE_HISTORY_ENTRIES || type === 6 || type === 9 || type === 10) continue; // no decoder
-    const start = (i + 1) * pageSize;
     const groups = Math.ceil(header.numRowOffsets / ROWS_PER_GROUP);
     const heap = start + PAGE_HEADER_SIZE;
     // Rows live below the row index [ksy: the index "builds backwards from the end of the page"].
@@ -582,19 +549,22 @@ function salvage(bytes: Uint8Array): SalvageResult {
         switch (type) {
           case TYPE_TRACKS: {
             const v = decodeTrack(view, row, limit);
-            if (v) tracks.put(v.id, v, seq);
+            if (v && strict && !strictTrack(view, row, v)) ok = false;
+            else if (v) tracks.put(v.id, v, seq);
             else ok = false;
             break;
           }
           case TYPE_ARTISTS: {
             const v = decodeArtist(view, row, limit);
-            if (v) artists.put(v.id, v, seq);
+            if (v && strict && !strictArtist(view, row)) ok = false;
+            else if (v) artists.put(v.id, v, seq);
             else ok = false;
             break;
           }
           case TYPE_ALBUMS: {
             const v = decodeAlbum(view, row, limit);
-            if (v) albums.put(v.id, v, seq);
+            if (v && strict && isExtTagRow(view, row)) ok = false;
+            else if (v) albums.put(v.id, v, seq);
             else ok = false;
             break;
           }
@@ -648,15 +618,23 @@ function salvage(bytes: Uint8Array): SalvageResult {
     }
   }
 
-  // ---- chains the header describes, for the "only by scan" count
-  const declaredTables = length >= 12 ? view.getUint32(8, true) : 0;
-  const headerSane = !inferred && view.getUint32(0, true) === 0 && declaredTables >= 1 && declaredTables <= MAX_TABLES;
-  const reached = walkChains(view, length, pageSize, pages, headerSane);
-  for (let i = 0; i < total; i++) {
-    if (pages[i].kind === 'valid' && !reached.has(i + 1)) stats.reachedOnlyByScan++;
-  }
+  return {
+    tracks, artists, albums, genres, keys, labels, nodes, entries, historyLists, historyEntries,
+    undecodable, rowCapHit,
+  };
+}
 
-  // ---- assemble
+interface Assembled {
+  outTracks: Track[];
+  roots: Playlist[];
+  synthesised: Playlist[];
+  cycles: number;
+  historyCount: number;
+  historyOrphans: number;
+}
+
+function assemble(m: RowMaps): Assembled {
+  const { tracks, artists, albums, genres, keys, labels, nodes, entries, historyLists, historyEntries } = m;
   const artistName = (id: number) => artists.map.get(id)?.value.name ?? '';
   const albumName = (id: number) => albums.map.get(id)?.value.name ?? '';
   const genreName = (id: number) => genres.map.get(id)?.value.name ?? '';
@@ -788,6 +766,289 @@ function salvage(bytes: Uint8Array): SalvageResult {
     historyCount = folder.children.length;
     roots.push(folder);
   }
+
+  return { outTracks, roots, synthesised, cycles, historyCount, historyOrphans };
+}
+
+/* ------------------------------------------------------- carved fragments */
+
+/*
+ * A disk check (chkdsk, fsck) or a carving tool can leave pieces of the old export.pdb as
+ * nameless files. A piece has no file header, may start anywhere, and its pages carry the
+ * index they had in the ORIGINAL file, so `page_index == offset / page_size` cannot hold.
+ * What survives is the page's own header and the arithmetic of its layout.
+ *
+ * [measured] On both real files in `src/test/fixtures/real/` every data page satisfies
+ *   free_size + used_size == page_size - 0x28 - 4 * ceil(num_row_offsets / 16) - 2 * num_row_offsets
+ * (15 of 15 pages, deleted-row slots included). Together with four zero bytes, a small
+ * page index, a page type of 19 or less and a data-page flag byte, that is about 2^-60 per
+ * position in random bytes, and audio full of silence fails it because a silent page has no
+ * row offsets. A page that passes is "strong". The equation is a property of what was
+ * measured, not of the format's specification: [inferred] for other firmware.
+ */
+
+export const FRAGMENT_PAGE_SIZE = 4096;
+/** The highest page type any known table uses [ksy page_type]. */
+const FRAGMENT_MAX_TYPE = 19;
+
+function strongPageAt(b: Uint8Array, p: number): boolean {
+  const flags = b[p + 0x1b];
+  // [ksy] is_data_page = (flags & 0x40) == 0; a page with no flags at all is unwritten.
+  if (flags === 0 || (flags & 0xc0) !== 0) return false;
+  if ((b[p] | b[p + 1] | b[p + 2] | b[p + 3]) !== 0) return false;
+  if (b[p + 7] !== 0 || (b[p + 4] | b[p + 5] | b[p + 6]) === 0) return false; // page index 1..0xffffff
+  if ((b[p + 9] | b[p + 10] | b[p + 11]) !== 0 || b[p + 8] > FRAGMENT_MAX_TYPE) return false;
+  const nro = (b[p + 0x18] | (b[p + 0x19] << 8)) & 0x1fff;
+  if (nro === 0) return false;
+  const free = b[p + 0x1c] | (b[p + 0x1d] << 8);
+  const used = b[p + 0x1e] | (b[p + 0x1f] << 8);
+  return free + used === FRAGMENT_PAGE_SIZE - PAGE_HEADER_SIZE - 4 * Math.ceil(nro / ROWS_PER_GROUP) - 2 * nro;
+}
+
+/** Absolute positions of up to `cap` present rows of a page (bounded by the page). */
+function presentRows(view: DataView, start: number, nro: number, cap: number): number[] {
+  const out: number[] = [];
+  const groups = Math.ceil(nro / ROWS_PER_GROUP);
+  for (let g = 0; g < groups && out.length < cap; g++) {
+    const base = start + FRAGMENT_PAGE_SIZE - g * ROW_GROUP_SIZE;
+    const present = view.getUint16(base - 4, true);
+    for (let r = 0; r < ROWS_PER_GROUP && out.length < cap; r++) {
+      if (((present >> r) & 1) === 0 || g * ROWS_PER_GROUP + r >= nro) continue;
+      const row = start + PAGE_HEADER_SIZE + view.getUint16(base - 6 - r * 2, true);
+      if (row + 0x20 <= start + FRAGMENT_PAGE_SIZE) out.push(row);
+    }
+  }
+  return out;
+}
+
+/**
+ * exportExt.pdb reuses page types 3 and 4 for tag tables [ksy]. A tag row begins with
+ * subtype 0x0680 where an album row has 0x80 (or 0x84, and 0x180 in the existing parser's
+ * reading): the 0x0600 bits are what no album row carries. [measured] on the real exportExt.pdb.
+ */
+function isExtTagRow(view: DataView, row: number): boolean {
+  return (view.getUint16(row, true) & 0x0600) !== 0;
+}
+
+/** A track row as rekordbox writes it: subtype 0x24 (0x64 for far strings) [ksy], and a name or a path. */
+function strictTrack(view: DataView, row: number, t: RawTrack): boolean {
+  const sub = view.getUint16(row, true) & 0xff;
+  return (sub === 0x24 || sub === 0x64) && (t.title !== '' || t.filePath !== '');
+}
+
+/** An artist row: subtype 0x60 (0x64 far) and the constant 0x03 at +8 [ksy artist_row]. */
+function strictArtist(view: DataView, row: number): boolean {
+  const sub = view.getUint16(row, true) & 0xff;
+  return (sub === 0x60 || sub === 0x64) && view.getUint8(row + 8) === 0x03;
+}
+
+export interface FragmentWindow {
+  /** The page alignment (byte offset modulo 4096) that found the most strong pages, or -1. */
+  phase: number;
+  /** Strong pages at that alignment, copied out (4096 bytes each). */
+  pages: Uint8Array[];
+  /** Pages (and file headers) that only rekordbox's export.pdb is known to have: tracks, artists, types 9 to 19. */
+  exportEvidence: number;
+  /** Pages or headers that belong to exportExt.pdb: tag rows, or a file header with fewer than 16 tables. */
+  extEvidence: number;
+}
+
+/**
+ * Find the page alignment inside `bytes[from, to]` and lift out the strong pages on it.
+ *
+ * Every alignment is tried (4096 of them) but cheaply: one pass over the bytes, each
+ * position rejected by the first failing test, a tally per alignment, and then only the
+ * winning alignment's pages are read in full. A page that would run past the end of `bytes`
+ * is not read, so callers overlap consecutive windows by one page.
+ */
+export function scanFragmentWindow(bytes: Uint8Array, from: number, to: number): FragmentWindow {
+  const none: FragmentWindow = { phase: -1, pages: [], exportEvidence: 0, extEvidence: 0 };
+  try {
+    const last = Math.min(to, bytes.length - FRAGMENT_PAGE_SIZE);
+    if (from < 0 || last < from) return none;
+    const hits = new Uint32Array(FRAGMENT_PAGE_SIZE);
+    let any = false;
+    let extEvidence = 0;
+    let exportEvidence = 0;
+    for (let p = from; p <= last; p++) {
+      if (strongPageAt(bytes, p)) {
+        hits[p & (FRAGMENT_PAGE_SIZE - 1)]++;
+        any = true;
+      } else if (bytes[p + 5] === 0x10 && bytes[p + 4] === 0 && bytes[p + 6] === 0 && bytes[p + 7] === 0) {
+        // A file header, wherever it sits, says which of the two files this is [measured]:
+        // zero gap, page size 4096 @4, num_tables @8 (20 in export.pdb, 9 in exportExt.pdb), table 0 is type 0.
+        if ((bytes[p] | bytes[p + 1] | bytes[p + 2] | bytes[p + 3]) !== 0) continue;
+        const tables = bytes[p + 8] | (bytes[p + 9] << 8);
+        if (bytes[p + 10] !== 0 || bytes[p + 11] !== 0 || tables < 1 || tables > 64) continue;
+        if ((bytes[p + 0x1c] | bytes[p + 0x1d] | bytes[p + 0x1e] | bytes[p + 0x1f]) !== 0) continue;
+        if (tables >= 16) exportEvidence++;
+        else if (tables <= 12) extEvidence++;
+      }
+    }
+    if (!any) return { ...none, exportEvidence, extEvidence };
+    let phase = 0;
+    for (let i = 1; i < FRAGMENT_PAGE_SIZE; i++) if (hits[i] > hits[phase]) phase = i;
+
+    const pages: Uint8Array[] = [];
+    const mask = FRAGMENT_PAGE_SIZE - 1;
+    let at = from + ((phase - (from & mask) + FRAGMENT_PAGE_SIZE) & mask);
+    for (; at <= last; at += FRAGMENT_PAGE_SIZE) {
+      if (!strongPageAt(bytes, at)) continue;
+      const page = bytes.slice(at, at + FRAGMENT_PAGE_SIZE);
+      const view = new DataView(page.buffer, 0, FRAGMENT_PAGE_SIZE);
+      const type = view.getUint32(8, true);
+      const rows = presentRows(view, 0, view.getUint32(0x18, true) & 0x1fff, 1);
+      if (type >= 9) exportEvidence++;
+      else if (rows.length > 0) {
+        if (type === 3 && isExtTagRow(view, rows[0])) extEvidence++;
+        else if (type === 0 && [0x24, 0x64].includes(view.getUint16(rows[0], true) & 0xff)) exportEvidence++;
+        else if (type === 2 && strictArtist(view, rows[0])) exportEvidence++;
+        // A playlist-tree row has a nonzero id at 0x0c and a name; exportExt's type 7 rows have id 0 [measured].
+        else if (type === 7 && view.getUint32(rows[0] + 0x0c, true) !== 0 && readString(view, rows[0] + 0x14, FRAGMENT_PAGE_SIZE) !== '') {
+          exportEvidence++;
+        }
+      }
+      pages.push(page);
+    }
+    return { phase, pages, exportEvidence, extEvidence };
+  } catch {
+    return none;
+  }
+}
+
+/**
+ * Read rows out of strong pages lifted from carved fragments. No header, no table
+ * directory: rows are read by page type and checked strictly (see `decodeRows`). Never throws.
+ * A row found on more than one page (overlapping fragments, older and newer copies) keeps the
+ * copy from the page with the highest sequence, as in `salvagePdb`.
+ */
+export function salvageFragmentPages(pages: Uint8Array[]): SalvageResult {
+  try {
+    const refs: PageRef[] = [];
+    const stats: SalvagePageStats = { total: pages.length, valid: 0, blank: 0, unreadable: 0, byType: {}, reachedOnlyByScan: pages.length };
+    for (const page of pages) {
+      if (page.length < FRAGMENT_PAGE_SIZE || !strongPageAt(page, 0)) {
+        stats.unreadable++;
+        continue;
+      }
+      const view = new DataView(page.buffer, page.byteOffset, FRAGMENT_PAGE_SIZE);
+      const packed = view.getUint32(0x18, true);
+      const header: PageHeader = {
+        index: view.getUint32(4, true),
+        type: view.getUint32(8, true),
+        next: view.getUint32(0x0c, true),
+        sequence: view.getUint32(0x10, true),
+        numRowOffsets: packed & 0x1fff,
+        flags: (packed >>> 24) & 0xff,
+        freeSize: view.getUint16(0x1c, true),
+        usedSize: view.getUint16(0x1e, true),
+      };
+      stats.valid++;
+      stats.byType[header.type] = (stats.byType[header.type] ?? 0) + 1;
+      refs.push({ view, start: 0, header });
+    }
+    const m = decodeRows(refs, FRAGMENT_PAGE_SIZE, true);
+    const built = assemble(m);
+    return {
+      database: { tracks: built.outTracks, playlists: built.roots },
+      pages: stats,
+      rows: {
+        tracks: built.outTracks.length,
+        playlists: m.nodes.map.size,
+        playlistEntries: m.entries.map.size,
+        superseded: 0,
+        undecodable: m.undecodable,
+      },
+      historyPlaylists: built.historyCount,
+      pageSize: FRAGMENT_PAGE_SIZE,
+      pageSizeInferred: true,
+      notes: [],
+    };
+  } catch {
+    return emptyResult(FRAGMENT_PAGE_SIZE, true, []);
+  }
+}
+
+/* --------------------------------------------------------------------- main */
+
+function emptyResult(pageSize: number, inferred: boolean, notes: string[]): SalvageResult {
+  return {
+    database: { tracks: [], playlists: [] },
+    pages: { total: 0, valid: 0, blank: 0, unreadable: 0, byType: {}, reachedOnlyByScan: 0 },
+    rows: { tracks: 0, playlists: 0, playlistEntries: 0, superseded: 0, undecodable: 0 },
+    historyPlaylists: 0,
+    pageSize,
+    pageSizeInferred: inferred,
+    notes,
+  };
+}
+
+const plural = (n: number, one: string, many: string) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
+
+export function salvagePdb(bytes: Uint8Array): SalvageResult {
+  try {
+    return salvage(bytes);
+  } catch {
+    // Never throw out of a recovery path. This is a last resort; every read below is bounded.
+    return emptyResult(DEFAULT_PAGE_SIZE, true, [
+      'This file could not be read as a rekordbox library. Nothing was found in it. Your drive was not changed.',
+    ]);
+  }
+}
+
+function salvage(bytes: Uint8Array): SalvageResult {
+  const length = bytes.length;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, length);
+
+  if (length < 512) {
+    return emptyResult(DEFAULT_PAGE_SIZE, true, [
+      length === 0
+        ? 'The file is empty, so there is nothing to salvage.'
+        : `The file is only ${plural(length, 'byte', 'bytes')} long, too small to hold a library. There is nothing to salvage.`,
+    ]);
+  }
+
+  const { size: pageSize, inferred } = choosePageSize(view, length);
+  const notes: string[] = [];
+
+  // Slot 0 is the file header [ksy: "The first block has a header that establishes the block size"].
+  const slots = Math.ceil(length / pageSize);
+  const total = Math.max(0, slots - 1);
+  const pages: PageClass[] = new Array(total);
+  const stats: SalvagePageStats = { total, valid: 0, blank: 0, unreadable: 0, byType: {}, reachedOnlyByScan: 0 };
+
+  for (let i = 0; i < total; i++) {
+    const cls = classifyPage(bytes, view, (i + 1) * pageSize, pageSize);
+    pages[i] = cls;
+    if (cls.kind === 'valid') {
+      stats.valid++;
+      stats.byType[cls.header.type] = (stats.byType[cls.header.type] ?? 0) + 1;
+    } else if (cls.kind === 'blank') stats.blank++;
+    else stats.unreadable++;
+  }
+
+  // ---- rows
+  const refs: PageRef[] = [];
+  for (let i = 0; i < total; i++) {
+    const page = pages[i];
+    if (page.kind === 'valid' && page.isData) refs.push({ view, start: (i + 1) * pageSize, header: page.header });
+  }
+  const m = decodeRows(refs, pageSize, false);
+  const { undecodable, rowCapHit } = m;
+
+
+  // ---- chains the header describes, for the "only by scan" count
+  const declaredTables = length >= 12 ? view.getUint32(8, true) : 0;
+  const headerSane = !inferred && view.getUint32(0, true) === 0 && declaredTables >= 1 && declaredTables <= MAX_TABLES;
+  const reached = walkChains(view, length, pageSize, pages, headerSane);
+  for (let i = 0; i < total; i++) {
+    if (pages[i].kind === 'valid' && !reached.has(i + 1)) stats.reachedOnlyByScan++;
+  }
+
+  // ---- assemble
+  const { outTracks, roots, synthesised, cycles, historyCount, historyOrphans } = assemble(m);
+  const { tracks, artists, albums, genres, keys, labels, nodes, entries, historyLists, historyEntries } = m;
+
 
   const superseded =
     tracks.superseded + artists.superseded + albums.superseded + genres.superseded + keys.superseded +

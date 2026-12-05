@@ -167,6 +167,27 @@ that your music files are untouched, and what to try — instead of announcing a
 If the drive has an intact OneLibrary, that is shown instead. Recovery and Rebuild are offered on
 that screen.
 
+**Rescue this drive** does all of the below for you, in one go: it is the first button on the
+damaged-library screen and under Tools on the opening screen. It searches the drive (every copy of
+the library, this app's backups, set lists other DJ software left, pieces a disk check left), reads
+the music files too when that gave no playlists or no tracks, and puts the best of everything
+together. It then says in three lines what came back (tracks, playlists, cue points: all, some or
+none), where from, and what did not, and offers one thing to do next:
+
+- **Save the rescue to this drive** (Chrome or Edge on a computer): first a checked backup of the
+  library files as they are now (labelled *Before rescue*), then a folder
+  `RBXPLORER_BACKUPS/RESCUE_<date>/` with `library.xml`, `WHAT-TO-DO.txt` (step by step, for someone
+  who has never imported a file into rekordbox), `report.txt` and `rescue.json`. Every file is read
+  back and checked; a folder that does not check out is removed again.
+- **Download the rescue (.zip)** everywhere else, or when saving fails: the same files in one
+  `rekordbox-rescue-<date>.zip`, plus the damaged library files as they were when together they are
+  under 64 MB.
+
+**Recover from a rescue zip** opens that zip again (every file is checked against its checksum
+first), shows what is in it, and can show the library in the viewer, save it to a drive, or
+download `library.xml`. A zip that is not a rescue, is damaged, or was re-packed with compression
+says so and nothing changes. The single routes below are still there, under *Other ways to recover*.
+
 What you can try, and what each one cannot do:
 
 | Route | Where | What it does | Honest limits |
@@ -244,7 +265,8 @@ a OneLibrary on the drive exactly as it is.
   with only a file manager.
 
 **What this app writes to a drive, in full:** only when automatic backups are on or you press
-a button in Backups — the two backup folders above (including `analysis.zip` if you turned that on), that note, and, when you confirm a
+a button in Backups — the two backup folders above (including `analysis.zip` if you turned that on), that note, a rescue
+folder `RBXPLORER_BACKUPS/RESCUE_<date>/` when you press **Save the rescue to this drive** (after a backup), and, when you confirm a
 restore, the library files that backup holds in `PIONEER/rekordbox/` — any of `export.pdb`,
 `exportExt.pdb`, `exportLibrary.db`, `exportLibrary.db-wal`, `exportLibrary.db-shm`. Nothing
 else on the drive is ever written, and deletion happens only inside the two backup folders
