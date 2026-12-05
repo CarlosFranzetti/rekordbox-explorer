@@ -78,8 +78,10 @@ The clincher that these were the same library: every Engine track carries
 
 ### Techniques now in `src/lib/recovery/`
 
-- **Header-vs-size check.** PDB: `next_unused_page × len_page` vs actual length. SQLite:
-  page count at header offset 28. This is what catches truncation.
+- **Header-vs-size check.** PDB: (last page any table uses + 1) × `len_page` vs actual length —
+  *not* `next_unused_page`, which counts reserved page numbers and made every healthy real export
+  look 15% short (see `memorystate.md` §1v; this line said `next_unused_page` until 2026-12-05).
+  SQLite: page count at header offset 28. This is what catches truncation.
 - **All-zero page census.** Separates *unwritten* from *damaged*. The distinction changes
   the advice completely, so `assess.ts` draws the line and keeps it drawn.
 - **Journal / `-wal` handling.** A **zero-length** `-journal` means the transaction
@@ -280,6 +282,28 @@ Worth recording because the failures were process failures, not code ones.
   (`src/test/fixtures/pdb-fixture.ts`) plus forty lines writing a WAV and an AIFF gives a
   drive that loads and plays. Note the fixture takes BPM as a plain number and multiplies
   by 100 itself.
+
+## 7b. The session of 2026-12-05 — what went wrong first
+
+Curated record: `memorystate.md` §1s–§1w. What follows is the part that is easy to lose.
+
+- **The real file disagreed with us on the first read.** `src/test/fixtures/real/export.pdb`
+  (pyrekordbox's demo export, MIT) is 45 pages of 4,096 bytes; its header says
+  `next_unused_page = 53`. The header lists 20 tables; the highest `last_page` among them is 44, which is
+  `max(last_page) + 1 = 45`. Twelve of the 45 pages are all zeros, in a file that is healthy —
+  blank pages are normal there (counted 2026-12-05 with a short script). Our synthetic builder had always set `next_unused_page` to the true
+  page count, so `assessPdb` was tested against a world in which the header and the file agree,
+  and it called the real file 85% written (45/53). Salvage, by contrast, read the same six tracks
+  as the chain walk first time — it never looks at that header field.
+- **The real file has pages of types 11 and 12 (history) and no history rows.** Salvage finds no
+  history playlists in it, so the HISTORY decoder is still synthetic-only.
+- **A type error in a test file kept a whole feature set off the live site for the length of one
+  commit.** Nothing failed visibly: Vercel built nothing new and kept serving the last good build.
+  Vitest passes with type errors; `tsc -b` does not.
+- **Three agents died mid-task with unpushed work** when the session was interrupted (reported by
+  the session owner; the repository cannot show it). It was recovered from their worktrees. Same
+  lesson as §7a, learned again: commit and push to `wip/*` early.
+- **Two agents shared a browser-check port** and one tested the other's build. Each needs its own.
 
 ## 8. Standing constraints
 
