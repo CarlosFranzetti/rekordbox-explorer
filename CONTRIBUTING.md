@@ -56,13 +56,22 @@ No React below `hooks/`. No `DataView` above `lib/`. Pure logic gets a colocated
 
 ## Testing binary code
 
-On **`for-later`**, use `src/test/fixtures/pdb-fixture.ts` to build synthetic `.pdb`
-images. It is written independently of the writer on purpose — do not refactor it to share
-the writer's encoding.
+Use `src/test/fixtures/pdb-fixture.ts` to build synthetic `.pdb` images. It is written
+independently of the writer on purpose — do not refactor it to share the writer's encoding.
 
-Also on `for-later`, use `src/test/fixtures/memory-fs.ts` for anything touching a drive. It
-supports fault injection, so "the drive corrupted the write" is a unit test, not a hope.
-Neither fixture exists on `main`.
+Use `src/test/fixtures/memory-fs.ts` for anything touching a drive. It supports fault
+injection, so "the drive corrupted the write" is a unit test, not a hope. (Both fixtures exist
+on `main` and on `for-later`.)
+
+**A synthetic fixture agrees with whatever you believe about the format.** That is how a real
+export, the first time it was read, showed that `next_unused_page` was being misread
+(`memorystate.md` §1v). When behaviour depends on a header field or a layout, check it against
+`src/test/fixtures/real/` — a file rekordbox wrote. **Do not edit that file; copy the bytes and
+damage the copy.**
+
+`npm run build` type-checks test files too (`tsc -b`), and `npm test` does not. A type error in a
+test passes the tests and fails the production build, and the live site then stays on the
+previous build. Run the build before you push.
 
 The audio decoders (`src/lib/audio/`) work the same way: `aiff.test.ts` and `wav.test.ts`
 build files in memory at each bit depth and variant. Chrome cannot decode AIFF at all, so

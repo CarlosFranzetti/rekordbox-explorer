@@ -315,8 +315,10 @@ Violating any of these has broken something before.
 3. **Recovery is read-only, and its only output is rekordbox XML.**
 4. **The user's library data is never committed.** This is a public repo. Real `m.db` and
    `export.pdb` files were used in a throwaway local test to verify the recovery code, and
-   that test was deleted. Every committed fixture is synthetic and reproduces the same
-   failure *shape*.
+   that test was deleted. Committed fixtures are synthetic and reproduce the same failure
+   *shape*, with two third-party exceptions that are nobody's library: `src/test/fixtures/real/`
+   (pyrekordbox's demo export, MIT) and `onelibrary-sample.db` (v1vendi/onelibrary's sample).
+   The provenance of `engine-m.db` is not recorded.
 5. **Prefer degrade-gracefully over throw** in the parser. Over-strict validation is a prime
    suspect for the un-diagnosed rollback.
 6. **Writes append only**, never without a verified backup, always verified after, always
