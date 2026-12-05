@@ -19,7 +19,7 @@
  */
 
 import { assessPdb, assessSqlite, describeSidecar, type Assessment } from './assess';
-import { readEngineLibrary, ENGINE_DB_RELPATH, type EngineLibrary } from './engine';
+import { readEngineLibraryWithCues, ENGINE_DB_RELPATH, type EngineLibrary } from './engine';
 import { toRekordboxXml, countEntries } from './xml';
 import { parseRekordboxDatabaseFromFile } from '@/lib/rekordbox-parser';
 import { decrypt, DEFAULT_KEY } from '@/lib/onelibrary/sqlcipher';
@@ -198,7 +198,9 @@ export async function attemptRecovery(root: FileSystemDirectoryHandle): Promise<
         sidecarNotes: await sidecarNotes(root, ENGINE_DB_RELPATH),
       };
       try {
-        const db: EngineLibrary = readEngineLibrary(bytes);
+        // With cue points where they can be read. Failing to read them costs
+        // only the cues; the playlists come back either way.
+        const db: EngineLibrary = await readEngineLibraryWithCues(bytes);
         source.library = db;
         source.trackCount = db.tracks.length;
         source.playlistCount = countPlaylists(db);
@@ -247,6 +249,13 @@ export async function attemptRecovery(root: FileSystemDirectoryHandle): Promise<
     if (entries === 0) {
       advice.push('The playlists recovered are empty, so only the track list is usable.');
     }
+    // Say whether the cue points came too. They are what a DJ asks about first,
+    // and silence would be read as "yes".
+    const withCues = best.library?.tracks.filter((t) => t.cues && t.cues.length > 0).length ?? 0;
+    summary +=
+      withCues > 0
+        ? ` Cue points came back for ${withCues} of them and are in the file.`
+        : ' Cue points and beat grids are not in this copy of the library, so the file has none; rekordbox will analyse the tracks again.';
   }
 
   const xml = best?.library
