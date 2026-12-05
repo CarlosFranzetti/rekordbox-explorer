@@ -21,6 +21,7 @@ import { RecoveryReportView } from '@/components/RecoveryReportView';
 export function RecoveryDialog({ root }: { root: FileSystemDirectoryHandle | null }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [report, setReport] = useState<RecoveryReport | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -29,12 +30,14 @@ export function RecoveryDialog({ root }: { root: FileSystemDirectoryHandle | nul
     setBusy(true);
     setError(null);
     setReport(null);
+    setProgress(null);
     try {
-      setReport(await attemptRecovery(root));
+      setReport(await attemptRecovery(root, { onProgress: (p) => setProgress({ done: p.done, total: p.total }) }));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Recovery could not run.');
     } finally {
       setBusy(false);
+      setProgress(null);
     }
   }
 
@@ -95,7 +98,11 @@ export function RecoveryDialog({ root }: { root: FileSystemDirectoryHandle | nul
 
         <Button className="mt-3 w-full gap-2" onClick={run} disabled={!root || busy}>
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <LifeBuoy className="h-4 w-4" />}
-          {busy ? 'Scanning every library…' : 'Scan this drive'}
+          {busy
+            ? progress && progress.total > 0
+              ? `Reading cue points ${progress.done.toLocaleString()} of ${progress.total.toLocaleString()}`
+              : 'Scanning every library…'
+            : 'Scan this drive'}
         </Button>
 
         {error && (
