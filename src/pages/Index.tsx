@@ -37,7 +37,8 @@ const Index = () => {
     looseAudio,
     addAudioFiles,
     rootHandle,
-    reloadLibrary
+    reloadLibrary,
+    openRescuedLibrary
   } = useRekordbox();
 
   // The same array until the list really changes. A fresh one on every render
@@ -96,6 +97,7 @@ const Index = () => {
       onBrowseCurrentFolder={rootHandle ? browseCurrentFolder : undefined}
       rootHandle={rootHandle}
       onReloadLibrary={reloadLibrary}
+      onOpenRescued={openRescuedLibrary}
     />
   );
 };

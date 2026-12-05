@@ -402,9 +402,15 @@ export async function saveRescueToDrive(
 
 /* ------------------------------------------------------ reading a zip back */
 
-export type RescueZipRead =
-  | { ok: true; content: RescueContent; manifest: RescueManifest }
-  | { ok: false; reason: string };
+/** `ok` with `content`, or not with a `reason` in a sentence. One shape, so callers need no narrowing. */
+export interface RescueZipRead {
+  ok: boolean;
+  reason: string;
+  content: RescueContent | null;
+  manifest: RescueManifest | null;
+}
+
+const refuse = (reason: string): RescueZipRead => ({ ok: false, reason, content: null, manifest: null });
 
 const NOT_OURS =
   'This zip was not made by the rescue in this app, so it cannot be opened here. Nothing was changed. Pick the file named rekordbox-rescue-… that the rescue saved.';
@@ -531,44 +537,42 @@ function reviveVerdict(v: unknown): RescueVerdict | null {
 export async function readRescueZip(bytes: Uint8Array): Promise<RescueZipRead> {
   try {
     if (bytes.length > RESCUE_ZIP_MAX_BYTES) {
-      return { ok: false, reason: `This file is larger than ${MB(RESCUE_ZIP_MAX_BYTES)}, far bigger than a rescue zip. ${NOT_OURS}` };
+      return refuse(`This file is larger than ${MB(RESCUE_ZIP_MAX_BYTES)}, far bigger than a rescue zip. ${NOT_OURS}`);
     }
     const { entries, problems } = readStoredZip(bytes);
     if (problems.some((p) => /compressed/.test(p))) {
-      return {
-        ok: false,
-        reason:
-          'This zip has been packed again with compression (some computers do that when a zip is re-zipped), and this app only reads the zip exactly as the rescue saved it. Nothing was changed. Use the original rekordbox-rescue zip, or unzip this one and import library.xml in rekordbox directly.',
-      };
+      return refuse(
+          'This zip has been packed again with compression (some computers do that when a zip is re-zipped), and this app only reads the zip exactly as the rescue saved it. Nothing was changed. Use the original rekordbox-rescue zip, or unzip this one and import library.xml in rekordbox directly.'
+      );
     }
     const manifestEntry = entries.find((e) => e.path === RESCUE_MANIFEST);
     if (!manifestEntry) {
       if (entries.length === 0 && problems.length > 0) {
-        return { ok: false, reason: problems.some((p) => /checksum|early|past the end|no data/.test(p)) ? DAMAGED : `This is not a zip file, or it was cut short. ${NOT_OURS}` };
+        return refuse(problems.some((p) => /checksum|early|past the end|no data/.test(p)) ? DAMAGED : `This is not a zip file, or it was cut short. ${NOT_OURS}`);
       }
-      return { ok: false, reason: problems.length > 0 ? DAMAGED : NOT_OURS };
+      return refuse(problems.length > 0 ? DAMAGED : NOT_OURS);
     }
     let raw: unknown;
     try {
       raw = JSON.parse(new TextDecoder().decode(manifestEntry.data));
     } catch {
-      return { ok: false, reason: DAMAGED };
+      return refuse(DAMAGED);
     }
     const m = raw as Partial<RescueManifest> | null;
-    if (!m || typeof m !== 'object' || m.format !== RESCUE_FORMAT) return { ok: false, reason: NOT_OURS };
+    if (!m || typeof m !== 'object' || m.format !== RESCUE_FORMAT) return refuse(NOT_OURS);
     if (typeof m.formatVersion !== 'number' || m.formatVersion > RESCUE_FORMAT_VERSION) {
-      return { ok: false, reason: 'This rescue zip was made by a newer version of this app. Reload the page to get the newest version, then try again. Nothing was changed.' };
+      return refuse('This rescue zip was made by a newer version of this app. Reload the page to get the newest version, then try again. Nothing was changed.');
     }
-    if (problems.length > 0) return { ok: false, reason: DAMAGED };
+    if (problems.length > 0) return refuse(DAMAGED);
     const verdict = reviveVerdict(m.verdict);
-    if (!verdict || !Array.isArray(m.files)) return { ok: false, reason: DAMAGED };
+    if (!verdict || !Array.isArray(m.files)) return refuse(DAMAGED);
 
     // Every file the manifest lists must be there and match, byte for byte.
     for (const f of m.files.slice(0, 1000)) {
       const name = str((f as { name?: unknown })?.name);
       const entry = entries.find((e) => e.path === name);
       if (!entry || entry.data.length !== num((f as { size?: unknown }).size) || (await sha256Hex(entry.data)) !== str((f as { sha256?: unknown }).sha256)) {
-        return { ok: false, reason: DAMAGED };
+        return refuse(DAMAGED);
       }
     }
 
@@ -582,8 +586,8 @@ export async function readRescueZip(bytes: Uint8Array): Promise<RescueZipRead> {
       library,
       xml: xmlEntry ? new TextDecoder().decode(xmlEntry.data) : null,
     };
-    return { ok: true, content, manifest: { ...(m as RescueManifest), library } };
+    return { ok: true, reason: '', content, manifest: { ...(m as RescueManifest), library } };
   } catch {
-    return { ok: false, reason: DAMAGED };
+    return refuse(DAMAGED);
   }
 }

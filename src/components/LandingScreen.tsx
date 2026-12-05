@@ -4,6 +4,7 @@ import {
   AlertCircle,
   ArrowRightLeft,
   CheckCircle,
+  FileArchive,
   FileUp,
   FolderOpen,
   Hammer,
@@ -31,6 +32,8 @@ import { RecoveryDialog } from '@/components/RecoveryDialog';
 import { RebuildFromDriveDialog } from '@/components/RebuildFromDriveDialog';
 import { RecoverFromFilesDialog } from '@/components/RecoverFromFilesDialog';
 import { BackupsDialog } from '@/components/backup/BackupsDialog';
+import { RescueDialog } from '@/components/RescueDialog';
+import type { RekordboxDatabase } from '@/types/rekordbox';
 
 interface LandingScreenProps {
   status: USBStatus;
@@ -56,6 +59,8 @@ interface LandingScreenProps {
   /** The drive that was just opened, if any - kept so a broken library can be restored. */
   rootHandle?: FileSystemDirectoryHandle | null;
   onReloadLibrary?: () => void;
+  /** Show a library the Rescue window brought back. */
+  onOpenRescued?: (db: RekordboxDatabase, root: FileSystemDirectoryHandle | null) => void;
 }
 
 export function PlayerRow({ ok, label, detail }: { ok: boolean; label: string; detail: string }) {
@@ -163,7 +168,7 @@ function StateMessage({ tone, title, children }: { tone: 'warning' | 'destructiv
   );
 }
 
-export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onSelectFile, fileInputRef, onFileInput, folderInputRef, onFolderInput, onBrowseFolder, onBrowseCurrentFolder, browseFilesInputRef, onBrowseFilesInput, rootHandle, onReloadLibrary, onBrowseWholeFolder, picking, onStopWaiting }: LandingScreenProps) {
+export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onSelectFile, fileInputRef, onFileInput, folderInputRef, onFolderInput, onBrowseFolder, onBrowseCurrentFolder, browseFilesInputRef, onBrowseFilesInput, rootHandle, onReloadLibrary, onBrowseWholeFolder, picking, onStopWaiting, onOpenRescued }: LandingScreenProps) {
   // Applies the chosen theme here too. Until now only the library view did,
   // so a fresh visit always opened in the dark theme whatever had been chosen.
   useSettings();
@@ -179,6 +184,10 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
   const waiting = (status.type === 'idle' || status.type === 'error') && !!picking;
   const failed = status.type === 'error' || status.type === 'partial' || status.type === 'invalid';
   const driveOpen = !!rootHandle && failed;
+  // A drive whose library would not open: rescuing it is the one thing to do
+  // next, so it takes the single primary row and the others step down.
+  const rescueLeads = driveOpen && (status.type === 'error' || status.type === 'partial');
+  const lead = rescueLeads ? 'standard' : 'primary';
   const showRows = !waiting && (status.type === 'idle' || status.type === 'error');
   const showTools = !waiting && (status.type === 'idle' || failed);
 
@@ -198,7 +207,7 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
   // closes. Focus goes back to it rather than being dropped on the page.
   const returnFocusTo = useRef<string | null>(null);
   const toolRow = useCallback(
-    (key: string, icon: ReactNode, title: string, description: string) => (open: () => void) => (
+    (key: string, icon: ReactNode, title: string, description: string, tone: 'tool' | 'primary' = 'tool') => (open: () => void) => (
       <JobRow
         ref={(el) => {
           if (el && returnFocusTo.current === key) {
@@ -206,7 +215,7 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
             el.focus();
           }
         }}
-        tone="tool"
+        tone={tone}
         icon={icon}
         title={title}
         description={description}
@@ -239,7 +248,7 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
       rows.push(
         <JobRow
           key="pdb"
-          tone="primary"
+          tone={lead}
           icon={<FileUp />}
           title="Open export.pdb"
           description={<>Small, opens at once: <DrivePath parts={['PIONEER', 'rekordbox', 'export.pdb']} /></>}
@@ -251,7 +260,7 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
       rows.push(
         <JobRow
           key="play"
-          tone={onSelectFile ? 'standard' : 'primary'}
+          tone={onSelectFile ? 'standard' : lead}
           icon={<Music />}
           title="Play music"
           description="Pick a few tracks and listen. No rekordbox needed."
@@ -291,7 +300,7 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
       rows.push(
         <div key="usb" className="space-y-2">
           <JobRow
-            tone="primary"
+            tone={lead}
             icon={<Usb />}
             title="Open USB"
             description="The whole drive: your library and its music, together."
@@ -319,7 +328,7 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
       rows.push(
         <JobRow
           key="pdb"
-          tone={canOpenFolder ? 'standard' : 'primary'}
+          tone={canOpenFolder ? 'standard' : lead}
           icon={<FileUp />}
           title="Open export.pdb"
           description={<>Just the library: <DrivePath parts={['PIONEER', 'rekordbox', 'export.pdb']} /></>}
@@ -331,7 +340,7 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
       rows.push(
         <JobRow
           key="play"
-          tone={canOpenFolder || onSelectFile ? 'standard' : 'primary'}
+          tone={canOpenFolder || onSelectFile ? 'standard' : lead}
           icon={<Music />}
           title="Play music"
           description={
@@ -354,34 +363,64 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
 
   // ---- Tools ----
 
+  // One window does what the separate recovery tools did, in one go. Those stay,
+  // under "Other ways", for anyone who wants a particular route.
   const tools = showTools && (
     <section aria-labelledby="landing-tools" className="space-y-2" data-landing="tools">
       <GroupLabel id="landing-tools">{driveOpen ? 'Try these with this drive' : 'Tools'}</GroupLabel>
       <div className="space-y-2">
-        {driveOpen && rootHandle && (
-          <>
-            <RecoveryDialog
-              root={rootHandle}
-              trigger={toolRow('search', <Search />, 'Search this drive for another copy', 'Looks for an intact library elsewhere on it. Nothing is written.')}
-            />
-            <RebuildFromDriveDialog
-              root={rootHandle}
-              trigger={toolRow('rebuild', <Hammer />, 'Rebuild from the music files', 'A collection from the tracks and their cue points. Nothing is written.')}
-            />
-            <BackupsDialog
-              root={rootHandle}
-              onRestored={onReloadLibrary}
-              triggerClassName="border border-border"
-              trigger={toolRow('backups', <ShieldCheck />, 'Backups', 'Put back a backup this app made. Nothing changes until you confirm.')}
-            />
-          </>
-        )}
-        <RecoverFromFilesDialog
-          trigger={toolRow('recover', <LifeBuoy />, 'Recover a damaged library', 'Get playlists back from the small database files. Works on a phone.')}
+        <RescueDialog
+          root={driveOpen ? rootHandle ?? null : null}
+          onOpenLibrary={onOpenRescued}
+          trigger={toolRow(
+            'rescue',
+            <LifeBuoy />,
+            driveOpen ? 'Rescue this drive' : 'Rescue a drive',
+            driveOpen
+              ? 'Checks every copy of your library, the backups and your music files, and puts together the best it can.'
+              : 'Unplugged too early, or the library will not open? Gets back what it can, in one go.',
+            rescueLeads ? 'primary' : 'tool'
+          )}
         />
+        <RescueDialog
+          root={null}
+          start="zip"
+          onOpenLibrary={onOpenRescued}
+          trigger={toolRow('rescue-zip', <FileArchive />, 'Recover from a rescue zip', 'Open a rekordbox-rescue zip this app saved, and look at it or put it on a drive.')}
+        />
+        {driveOpen && rootHandle && (
+          <BackupsDialog
+            root={rootHandle}
+            onRestored={onReloadLibrary}
+            triggerClassName="border border-border"
+            trigger={toolRow('backups', <ShieldCheck />, 'Backups', 'Put back a backup this app made. Nothing changes until you confirm.')}
+          />
+        )}
         <RelocateXmlDialog
           trigger={toolRow('relocate', <ArrowRightLeft />, 'Point an XML at a new drive', 'Moved your music? Rewrite every track location in a rekordbox XML.')}
         />
+        <details className="group rounded-xl" data-landing="other-ways">
+          <summary className="cursor-pointer select-none rounded px-1 py-1.5 text-xs font-medium text-foreground/80 underline decoration-primary underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            Other ways to recover, one at a time
+          </summary>
+          <div className="mt-2 space-y-2">
+            {driveOpen && rootHandle && (
+              <>
+                <RecoveryDialog
+                  root={rootHandle}
+                  trigger={toolRow('search', <Search />, 'Search this drive for another copy', 'Looks for an intact library elsewhere on it. Nothing is written.')}
+                />
+                <RebuildFromDriveDialog
+                  root={rootHandle}
+                  trigger={toolRow('rebuild', <Hammer />, 'Rebuild from the music files', 'A collection from the tracks and their cue points. Nothing is written.')}
+                />
+              </>
+            )}
+            <RecoverFromFilesDialog
+              trigger={toolRow('recover', <LifeBuoy />, 'Recover a damaged library', 'Get playlists back from the small database files. Works on a phone.')}
+            />
+          </div>
+        </details>
       </div>
     </section>
   );
