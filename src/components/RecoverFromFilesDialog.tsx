@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { LifeBuoy, Loader2, FileUp } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { RecoveryReportView } from '@/components/RecoveryReportView';
@@ -18,7 +19,8 @@ import { rootFromLibraryFiles, type LibraryFilesRoot } from '@/lib/recovery/from
 
 const code = 'rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground';
 
-export function RecoverFromFilesDialog() {
+/** `trigger` replaces the built-in button: it is given the function that opens the dialog. */
+export function RecoverFromFilesDialog({ trigger }: { trigger?: (open: () => void) => ReactNode } = {}) {
   const [open, setOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
@@ -73,6 +75,7 @@ export function RecoverFromFilesDialog() {
   }
 
   if (!open) {
+    if (trigger) return <>{trigger(() => setOpen(true))}</>;
     return (
       <Button
         variant="ghost"

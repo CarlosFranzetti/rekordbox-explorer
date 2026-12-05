@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { ArrowRightLeft, Download, FileUp } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { relocateXml, summariseLocations, type LocationSummary, type RelocateResult } from '@/lib/xml-relocate';
@@ -17,7 +18,8 @@ import { readXmlExactly, relocatedName } from '@/lib/xml-file';
  * opened library.
  */
 
-export function RelocateXmlDialog() {
+/** `trigger` replaces the built-in button: it is given the function that opens the dialog. */
+export function RelocateXmlDialog({ trigger }: { trigger?: (open: () => void) => ReactNode } = {}) {
   const [open, setOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const [fileName, setFileName] = useState('');
@@ -85,6 +87,7 @@ export function RelocateXmlDialog() {
   }
 
   if (!open) {
+    if (trigger) return <>{trigger(() => setOpen(true))}</>;
     return (
       <Button variant="ghost" size="sm" className="w-full gap-2 text-xs text-muted-foreground" onClick={() => setOpen(true)}>
         <ArrowRightLeft className="h-4 w-4" />

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -64,6 +65,8 @@ interface BackupsDialogProps {
   /** Open straight away (tests, and the error screen). */
   defaultOpen?: boolean;
   triggerClassName?: string;
+  /** Replaces the built-in button: it is given the function that opens the dialog. */
+  trigger?: (open: () => void) => ReactNode;
 }
 
 const when = (iso: string) => new Date(iso).toLocaleString();
@@ -117,6 +120,7 @@ export function BackupsDialog({
   onRestored,
   defaultOpen = false,
   triggerClassName,
+  trigger,
 }: BackupsDialogProps) {
   const [open, setOpen] = useState(defaultOpen);
   const [health, setHealth] = useState<BackupHealth | null>(null);
@@ -322,6 +326,7 @@ export function BackupsDialog({
   const showOffer = canWrite && !autoBackup && !backupOfferDismissed && !confirmRestore && !confirmDelete;
 
   if (!open) {
+    if (trigger) return <>{trigger(() => setOpen(true))}</>;
     return (
       <Button
         variant="ghost"

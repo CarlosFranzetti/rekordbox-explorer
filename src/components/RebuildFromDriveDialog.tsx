@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { Download, Hammer, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -33,10 +34,13 @@ function progressLine(p: ScanProgress): string {
 export function RebuildFromDriveDialog({
   root,
   readTags = defaultTagReader,
+  trigger,
 }: {
   root: FileSystemDirectoryHandle | null;
   /** Injectable so tests and the tag library can be swapped in. */
   readTags?: TagReader;
+  /** Replaces the built-in button: it is given the function that opens the dialog. */
+  trigger?: (open: () => void) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -112,6 +116,7 @@ export function RebuildFromDriveDialog({
   }
 
   if (!open) {
+    if (trigger) return <>{trigger(() => setOpen(true))}</>;
     return (
       <Button
         variant="ghost"
