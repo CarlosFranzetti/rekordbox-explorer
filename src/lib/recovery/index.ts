@@ -19,14 +19,19 @@
  */
 
 import { assessPdb, assessSqlite, describeSidecar, type Assessment } from './assess';
-import { readEngineLibrary, ENGINE_DB_RELPATH, type EngineLibrary } from './engine';
+import { readEngineLibraryWithCues, ENGINE_DB_RELPATH, type EngineLibrary } from './engine';
 import { toRekordboxXml, countEntries } from './xml';
+import { salvagePdb } from './pdb-salvage';
+import { attachAnalysis, type AttachReport } from './attach-analysis';
+import { openAnalysisArchive } from '@/lib/usb/backup';
+import { findUsbAnlz } from './anlz-files';
+import { findLibrariesInVaults } from '@/lib/usb/backup';
 import { parseRekordboxDatabaseFromFile } from '@/lib/rekordbox-parser';
 import { decrypt, DEFAULT_KEY } from '@/lib/onelibrary/sqlcipher';
 import { readOneLibraryImage } from '@/lib/onelibrary/reader';
 import type { RekordboxDatabase } from '@/types/rekordbox';
 
-export type SourceKind = 'legacy' | 'onelibrary' | 'engine';
+export type SourceKind = 'legacy' | 'onelibrary' | 'engine' | 'backup';
 
 export interface RecoverySource {
   kind: SourceKind;
@@ -55,6 +60,20 @@ export interface RecoveryReport {
   summary: string;
   /** What the user should do next, in order. */
   advice: string[];
+  /** Present only when the drive has PIONEER/USBANLZ and it was read for the best source. */
+  analysis?: AttachReport;
+}
+
+export interface RecoveryOptions {
+  /** Called while analysis files are read, which is the only long step on a big stick. */
+  onProgress?: (p: RecoveryProgress) => void;
+  signal?: AbortSignal;
+}
+
+export interface RecoveryProgress {
+  phase: 'analysis';
+  done: number;
+  total: number;
 }
 
 const LEGACY_FILES = [
@@ -122,13 +141,72 @@ function countPlaylists(db: RekordboxDatabase): number {
  * Never throws for a damaged source — a source that cannot be read is reported
  * with its error so the user can see *all* the evidence, which is the point.
  */
-export async function attemptRecovery(root: FileSystemDirectoryHandle): Promise<RecoveryReport> {
+/**
+ * A second reading of export.pdb that ignores the file's own index.
+ *
+ * The ordinary reader follows each table's chain of pages from the header, so
+ * one damaged link hides every intact page after it. The salvage reader finds
+ * pages by scanning instead. It is used only where it brings back MORE — it can
+ * also resurrect rows the DJ had deleted, from stale pages, so it is not the
+ * default — except for the HISTORY set lists, which the ordinary reader does
+ * not read at all and which are added whenever they are found.
+ */
+function applySalvage(source: RecoverySource, bytes: Uint8Array, fileName: string): void {
+  // exportExt.pdb reuses the page-type numbers for different tables.
+  if (fileName.toLowerCase() !== 'export.pdb') return;
+  let salvage;
+  try {
+    salvage = salvagePdb(bytes);
+  } catch {
+    return; // It is written never to throw; if it does, the ordinary reading stands.
+  }
+  const found = salvage.database;
+  const history = found.playlists.filter((p) => p.isFolder && p.name === 'HISTORY');
+  const ordinaryLists = found.playlists.filter((p) => !history.includes(p));
+  const foundPlaylists = countPlaylists({ tracks: [], playlists: ordinaryLists });
+  const hadTracks = source.trackCount ?? 0;
+  const hadPlaylists = source.playlistCount ?? 0;
+
+  if (!source.library || foundPlaylists > hadPlaylists || (foundPlaylists === hadPlaylists && found.tracks.length > hadTracks)) {
+    if (found.tracks.length === 0 && foundPlaylists === 0 && history.length === 0) return;
+    source.library = found;
+    source.trackCount = found.tracks.length;
+    source.playlistCount = countPlaylists(found);
+    source.error = undefined;
+    source.label += ' (page scan)';
+    source.sidecarNotes.push(
+      `Read by scanning every page instead of following the file's index: ${found.tracks.length} tracks and ${foundPlaylists} playlists, ` +
+        `against ${hadTracks} and ${hadPlaylists} the ordinary way. Playlists or tracks you had deleted may reappear.`,
+      ...salvage.notes
+    );
+    return;
+  }
+  if (history.length > 0 && source.library) {
+    const known = new Set(source.library.tracks.map((t) => t.id));
+    const usable = history.filter((folder) => folder.children.some((p) => p.trackIds.some((id) => known.has(id))));
+    if (usable.length > 0) {
+      source.library = { ...source.library, playlists: [...source.library.playlists, ...usable] };
+      source.playlistCount = countPlaylists(source.library);
+      source.sidecarNotes.push(
+        `${salvage.historyPlaylists} set list${salvage.historyPlaylists === 1 ? '' : 's'} recorded by the players were found and added under HISTORY.`
+      );
+    }
+  }
+}
+
+export async function attemptRecovery(root: FileSystemDirectoryHandle, options: RecoveryOptions = {}): Promise<RecoveryReport> {
   const sources: RecoverySource[] = [];
 
   // 1. Legacy PDB databases.
+  const seenLegacy = new Set<string>();
   for (const { path, label } of LEGACY_FILES) {
     const file = await getFile(root, path);
     if (!file) continue;
+    // FAT and exFAT ignore case, so `export.pdb` and `EXPORT.PDB` are the same
+    // file there and were being listed as two libraries.
+    const sameFile = `${path.join('/').toLowerCase()}:${file.size}:${file.lastModified}`;
+    if (seenLegacy.has(sameFile)) continue;
+    seenLegacy.add(sameFile);
     const bytes = new Uint8Array(await file.arrayBuffer());
     const source: RecoverySource = {
       kind: 'legacy',
@@ -146,6 +224,7 @@ export async function attemptRecovery(root: FileSystemDirectoryHandle): Promise<
     } catch (err) {
       source.error = err instanceof Error ? err.message : 'Could not be parsed.';
     }
+    applySalvage(source, bytes, path[path.length - 1]);
     sources.push(source);
   }
 
@@ -198,7 +277,9 @@ export async function attemptRecovery(root: FileSystemDirectoryHandle): Promise<
         sidecarNotes: await sidecarNotes(root, ENGINE_DB_RELPATH),
       };
       try {
-        const db: EngineLibrary = readEngineLibrary(bytes);
+        // With cue points where they can be read. Failing to read them costs
+        // only the cues; the playlists come back either way.
+        const db: EngineLibrary = await readEngineLibraryWithCues(bytes);
         source.library = db;
         source.trackCount = db.tracks.length;
         source.playlistCount = countPlaylists(db);
@@ -209,6 +290,45 @@ export async function attemptRecovery(root: FileSystemDirectoryHandle): Promise<
     }
   }
 
+  // 4. Backups this app made, in its two folders on the same drive. A verified
+  // copy from last week is a complete library — every playlist, exactly as it
+  // was — and it used to sit unmentioned while recovery reported failure.
+  // Reading them needs no write access, so this works wherever the drive opens.
+  try {
+    const vault = await findLibrariesInVaults(root);
+    // The newest few are enough: older ones only matter if these are damaged
+    // too, and each one is a whole library to parse.
+    for (const snapshot of vault.slice(0, 4)) {
+      const file = await snapshot.getFile('export.pdb');
+      if (!file) continue;
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const when = new Date(snapshot.createdAt);
+      const day = Number.isNaN(when.getTime()) ? snapshot.id : when.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+      const source: RecoverySource = {
+        kind: 'backup',
+        label: `backup made by this app on ${day}`,
+        path: `RBXPLORER_BACKUPS/${snapshot.id}/export.pdb`,
+        bytes: file.size,
+        assessment: assessPdb(bytes),
+        sidecarNotes: [
+          'This copy was checked against its checksum when it was read. It can also be put back on the drive from Backups, which restores it for the players directly.',
+        ],
+      };
+      try {
+        const db = await parseRekordboxDatabaseFromFile(file);
+        if (db.tracks.length === 0) continue; // A backup of an already-broken library helps nobody.
+        source.library = db;
+        source.trackCount = db.tracks.length;
+        source.playlistCount = countPlaylists(db);
+      } catch {
+        continue;
+      }
+      sources.push(source);
+    }
+  } catch {
+    // No vaults, or they cannot be read. Recovery carries on without them.
+  }
+
   // Rank by playlists recovered, then tracks. Playlists are what cannot be
   // rebuilt by re-scanning a folder of audio; tracks can.
   const usable = sources.filter((s) => (s.playlistCount ?? 0) > 0 || (s.trackCount ?? 0) > 0);
@@ -216,6 +336,48 @@ export async function attemptRecovery(root: FileSystemDirectoryHandle): Promise<
     (a, b) => (b.playlistCount ?? 0) - (a.playlistCount ?? 0) || (b.trackCount ?? 0) - (a.trackCount ?? 0)
   );
   const best = usable[0];
+
+  // export.pdb and OneLibrary carry no cues; they sit in USBANLZ beside them.
+  // Only the winning library is read against it (thousands of small files), and
+  // nothing in here may make recovery fail: on any error the library stays as it was.
+  let analysis: AttachReport | undefined;
+  if (best?.library) {
+    try {
+      if (await findUsbAnlz(root)) {
+        const attached = await attachAnalysis(root, best.library, {
+          signal: options.signal,
+          onProgress: (p) => options.onProgress?.({ phase: 'analysis', ...p }),
+        });
+        best.library = attached.db;
+        analysis = attached.report;
+      }
+    } catch {
+      best.sidecarNotes.push('The analysis files on the drive could not be read, so cue points were not added.');
+    }
+  }
+
+  // Nothing from the drive's own analysis files (the folder is gone, or none of
+  // it matched): a backup made by this app may carry a cue-point archive. Used
+  // ONLY then - an older archive must never overrule what the drive says now.
+  let archiveUsed: { createdAt: string; cues: number; grids: number } | undefined;
+  if (best?.library && !(analysis && (analysis.tracksGivenCues > 0 || analysis.tracksGivenGrid > 0))) {
+    try {
+      const archive = await openAnalysisArchive(root);
+      if (archive) {
+        const attached = await attachAnalysis(archive.root, best.library, { signal: options.signal });
+        if (attached.report.tracksGivenCues > 0 || attached.report.tracksGivenGrid > 0) {
+          best.library = attached.db;
+          archiveUsed = {
+            createdAt: archive.createdAt,
+            cues: attached.report.tracksGivenCues,
+            grids: attached.report.tracksGivenGrid,
+          };
+        }
+      }
+    } catch {
+      // The archive is a bonus; recovery stands without it.
+    }
+  }
 
   const advice: string[] = [];
   let summary: string;
@@ -244,8 +406,47 @@ export async function attemptRecovery(root: FileSystemDirectoryHandle): Promise<
       'Do not re-export to this drive until you have the playlists back — writing to it can overwrite ' +
         'what is left of the damaged database.'
     );
+    // rekordbox's own FAQ (onelibrary-7, "How can I ensure the tracks and
+    // playlists…"): 7.3.0 and later begins updating a device automatically
+    // when it is connected, and keeps what was there in DeviceLibBackupPreMerge.
+    advice.push(
+      'Before connecting this drive to rekordbox, copy its PIONEER/rekordbox folder somewhere safe. rekordbox 7.3 and ' +
+        'later starts updating a drive the moment it is connected. If that has already happened on a computer, rekordbox ' +
+        'kept the previous library files there, in a folder named DeviceLibBackupPreMerge inside its Pioneer/rekordbox6 ' +
+        'application-data folder — those files can be given to “Recover a damaged library”.'
+    );
     if (entries === 0) {
       advice.push('The playlists recovered are empty, so only the track list is usable.');
+    }
+    if (best.kind === 'backup') {
+      advice.unshift(
+        'Quickest: open Backups and restore this backup. That puts the library back on the drive for the players, with no computer needed. It works in Chrome or Edge on a computer; the current files are saved first.'
+      );
+    }
+    // Say whether the cue points came too. They are what a DJ asks about first,
+    // and silence would be read as "yes".
+    const tracks = best.library?.tracks ?? [];
+    const withCues = tracks.filter((t) => t.cues && t.cues.length > 0).length;
+    const withGrid = tracks.filter((t) => t.beatGrid && t.beatGrid.length > 0).length;
+    const fromDrive = analysis?.tracksGivenCues ?? 0;
+    if (archiveUsed) {
+      const day = archiveUsed.createdAt.slice(0, 10);
+      summary +=
+        archiveUsed.cues > 0
+          ? ` The analysis files on the drive gave no cue points, so cue points for ${archiveUsed.cues} of ${tracks.length} tracks were read from the cue-point archive in the backup of ${day} and are in the file. They are as they were on that day; anything set since is not there.`
+          : ` The analysis files on the drive gave nothing, and the cue-point archive in the backup of ${day} had no cue points set, but beat grids for ${archiveUsed.grids} of ${tracks.length} tracks were read from it and are in the file.`;
+    } else if (fromDrive > 0 && fromDrive === withCues) {
+      summary += ` Cue points for ${withCues} of ${tracks.length} tracks were read from the analysis files on the drive and are in the file.`;
+    } else if (fromDrive > 0) {
+      summary += ` Cue points came back for ${withCues} of ${tracks.length} tracks and are in the file; ${fromDrive} of them were read from the analysis files on the drive.`;
+    } else if (withCues > 0) {
+      summary += ` Cue points came back for ${withCues} of them and are in the file.`;
+    } else if (analysis && (analysis.tracksGivenGrid > 0 || withGrid > 0)) {
+      summary += ` The analysis files on the drive had no cue points set, but beat grids for ${withGrid} of ${tracks.length} tracks were read from them and are in the file.`;
+    } else if (analysis) {
+      summary += ' The analysis files on the drive did not match any of these tracks, so the file has no cue points or beat grids; rekordbox will analyse the tracks again.';
+    } else {
+      summary += ' Cue points and beat grids are not in this copy of the library, so the file has none; rekordbox will analyse the tracks again.';
     }
   }
 
@@ -253,10 +454,12 @@ export async function attemptRecovery(root: FileSystemDirectoryHandle): Promise<
     ? toRekordboxXml(best.library, { volumeName: root.name || 'USB' })
     : undefined;
 
-  return { sources, best, recovered: Boolean(best), xml, summary, advice };
+  return { sources, best, recovered: Boolean(best), xml, summary, advice, ...(analysis ? { analysis } : {}) };
 }
 
 export { assessPdb, assessSqlite, describeSidecar } from './assess';
 export { readEngineLibrary, ENGINE_DB_RELPATH } from './engine';
 export { toRekordboxXml, countEntries } from './xml';
 export type { Assessment } from './assess';
+export { attachAnalysis } from './attach-analysis';
+export type { AttachReport } from './attach-analysis';

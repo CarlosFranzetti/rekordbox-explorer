@@ -23,6 +23,100 @@ export function supportsWriteAccess(): boolean {
 }
 
 /**
+ * True when THIS handle can be written to. Feature-tested, never by user agent:
+ * the read-only directory built from a directory input (`virtual-fs.ts`, used
+ * by Firefox and desktop Safari) has no `removeEntry` and refuses `create`, a
+ * real File System Access handle has both. A single file or a phone has no
+ * root at all.
+ */
+export function canWriteToDirectory(root: FileSystemDirectoryHandle | null | undefined): boolean {
+  if (!root || !supportsWriteAccess()) return false;
+  const candidate = root as unknown as { removeEntry?: unknown; getFileHandle?: unknown };
+  return typeof candidate.removeEntry === 'function' && typeof candidate.getFileHandle === 'function';
+}
+
+/**
+ * Why backups cannot be made or restored here, in words for someone standing at
+ * a booth - or null when they can. Decided by feature test on the handle, never
+ * by user agent.
+ */
+export function explainCannotWrite(
+  root: FileSystemDirectoryHandle | null | undefined
+): string | null {
+  if (canWriteToDirectory(root)) return null;
+  if (!root) {
+    return (
+      'No drive is open, so there is nothing to back up or restore. A single file cannot be backed up. ' +
+      'To make or restore backups, open the whole USB drive in Chrome or Edge on a computer.'
+    );
+  }
+  return (
+    'This browser can only read the drive (Firefox, Safari and phones cannot write to one), so backups cannot ' +
+    'be made or restored here. You can still look at, verify and download any backups already on the drive. ' +
+    'To make or restore backups, open the drive in Chrome or Edge on a computer.'
+  );
+}
+
+/**
+ * Can the drive still be listed at all? A folder that is "not found" and a
+ * drive that has been pulled both surface as NotFoundError, so before telling
+ * someone their PIONEER folder is missing, check the drive itself is still there.
+ */
+export async function isDriveReachable(root: FileSystemDirectoryHandle): Promise<boolean> {
+  try {
+    for await (const _entry of root.entries()) {
+      void _entry;
+      break;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export const DRIVE_GONE_MESSAGE =
+  'The drive stopped responding. Is it still plugged in? Nothing on it was changed by this. Plug it back in, open it again, then retry.';
+
+export type DriveErrorKind = 'full' | 'unplugged' | 'denied' | 'other';
+
+/** Walk an error and its `cause` chain, looking at DOMException names. */
+export function classifyDriveError(error: unknown): DriveErrorKind {
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  while (current && typeof current === 'object' && !seen.has(current)) {
+    seen.add(current);
+    const { name, message, cause } = current as { name?: string; message?: string; cause?: unknown };
+    if (name === 'QuotaExceededError' || /no space left|disk full|quota/i.test(message ?? '')) {
+      return 'full';
+    }
+    if (name === 'NotFoundError' || name === 'NotReadableError' || name === 'InvalidStateError') {
+      return 'unplugged';
+    }
+    if (name === 'NotAllowedError' || name === 'SecurityError') return 'denied';
+    current = cause;
+  }
+  return 'other';
+}
+
+/**
+ * What a person standing at a booth needs to hear: what happened, what state
+ * the drive is in, and what to do next.
+ */
+export function describeDriveError(error: unknown): string {
+  const detail = error instanceof Error ? error.message : String(error);
+  switch (classifyDriveError(error)) {
+    case 'full':
+      return 'The drive is full. Any unfinished backup was removed and the library on the drive was not changed. Free some space, or lower "Keep" in Backups, then try again.';
+    case 'unplugged':
+      return `The drive stopped responding. Is it still plugged in? Any unfinished backup is ignored, and the library on the drive was not changed by this. Plug it back in, open it again, then retry. (${detail})`;
+    case 'denied':
+      return `The browser did not allow writing to this drive. Nothing was changed. Open the drive again and choose "Edit files" when asked. (${detail})`;
+    default:
+      return detail;
+  }
+}
+
+/**
  * Ensure we hold readwrite permission on a handle, prompting once if needed.
  * Returns false when the user declines — callers must treat that as "abort",
  * never as "try anyway".
@@ -114,13 +208,15 @@ export async function writeFileBytes(
   }
 
   try {
-    await writable.write(data);
+    await writable.write(data instanceof ArrayBuffer ? data : new Uint8Array(data));
     await writable.close();
   } catch (error) {
+    // abort(), never close(): closing would commit the half-written swap file
+    // over the original, which is exactly what createWritable() exists to avoid.
     try {
-      await writable.close();
+      await writable.abort();
     } catch {
-      /* the close failure is already the interesting one */
+      /* the write failure is already the interesting one */
     }
     throw new UsbAccessError(`Writing "${name}" failed partway through`, error);
   }

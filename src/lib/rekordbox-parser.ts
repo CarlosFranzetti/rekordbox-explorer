@@ -169,7 +169,9 @@ export async function parseRekordboxDatabaseFromFile(file: File): Promise<Rekord
 
 export function parseRekordboxDatabaseFromBuffer(buffer: ArrayBuffer): RekordboxDatabase {
   const view = new DataView(buffer);
-  const header = readFileHeader(view);
+  // Lenient: show what survived of a damaged file rather than refuse it. The
+  // write path (`lib/pdb/playlists.ts`) keeps the strict reading.
+  const header = readFileHeader(view, { lenient: true });
 
   const artists = new Map<number, string>();
   const albums = new Map<number, string>();
@@ -345,7 +347,8 @@ function readTrackRow(
     // Implausible values mean we misread the row; show nothing rather than nonsense.
     duration: duration <= 36_000 ? duration : 0,
     bpm: tempo <= 50_000 ? tempo / 100 : 0,
-    bitrate: bitrate <= 10_000 ? bitrate : 0,
+    // Hi-res PCM (32-bit / 384 kHz stereo) is about 24,576 kbps; 100,000 leaves room.
+    bitrate: bitrate <= 100_000 ? bitrate : 0,
     year: year >= 1900 && year <= 2200 ? year : undefined,
     rating: view.getUint8(row + 0x59) & 0x0f,
     filePath: readString(STRING_INDEX.filePath),
@@ -376,11 +379,31 @@ function buildPlaylistTree(
   const bySortOrder = (a: Playlist, b: Playlist) =>
     (tree.get(a.id)?.sortOrder ?? 0) - (tree.get(b.id)?.sortOrder ?? 0);
 
+  // Would hanging `playlist` under its parent close a loop? A damaged or crafted
+  // file can name a folder as its own ancestor; such a list would never be
+  // reachable from the top and would silently vanish.
+  const inCycle = (playlist: Playlist): boolean => {
+    const seen = new Set<number>([playlist.id]);
+    let next = playlist.parentId;
+    while (next !== null) {
+      if (seen.has(next)) return true;
+      seen.add(next);
+      next = byId.get(next)?.parentId ?? null;
+    }
+    return false;
+  };
+
   const roots: Playlist[] = [];
   for (const playlist of byId.values()) {
-    const parent = playlist.parentId === null ? null : byId.get(playlist.parentId);
-    if (parent) parent.children.push(playlist);
-    else roots.push(playlist);
+    const parent = playlist.parentId === null ? undefined : byId.get(playlist.parentId);
+    if (parent && !inCycle(playlist)) {
+      parent.children.push(playlist);
+    } else {
+      // Its folder is missing (a page that was never written) or loops: show
+      // it at the top level rather than lose it.
+      playlist.parentId = null;
+      roots.push(playlist);
+    }
   }
 
   for (const playlist of byId.values()) playlist.children.sort(bySortOrder);

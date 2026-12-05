@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="public/favicon.svg" width="96" height="96" alt="Rekordbox Explorer — a hard drive in a circle">
+<img src="public/icon-192.png" width="96" height="96" alt="Rekordbox Explorer — a hard drive in a circle">
 
 # Rekordbox Explorer
 
@@ -143,8 +143,16 @@ the web players have in common. `Ctrl` is `⌘` on a Mac.
 Keys are ignored while you type in a field and while a window is open. `Ctrl`+`F` replaces the
 browser's find on purpose (the list draws only the rows on screen, so the browser cannot see the
 library). A browser may keep `Ctrl`+`L` and `⌘`+`←`/`→` for itself; `G`, `N` and `P` always work.
-No media keys, shuffle or repeat yet. Checked in headless Chromium only. Full list, reasons and
+Media keys, headset buttons and the lock screen are wired through the browser's Media Session
+API (below); shuffle and repeat do not exist yet. Checked in headless Chromium only. Full list, reasons and
 caveats: [`docs/SHORTCUTS.md`](docs/SHORTCUTS.md).
+
+### Media keys
+
+Keyboard media keys, headset buttons, the lock screen and the browser's media panel are offered
+the title, artist, album and icon, plus play, pause, stop, previous and next (only when there is
+somewhere to go), seek back and forward (10 s by default), seek-to and the position. It does
+nothing in a browser without the Media Session API. Not verified with real hardware keys or a lock screen.
 
 ## When a drive dies
 
@@ -181,7 +189,10 @@ against synthetic files, one small real export (six tracks, from
 [pyrekordbox](https://github.com/dylanljones/pyrekordbox)'s test data), and the shape of one real
 casualty; **none has been run against a large real library or a real stick that was damaged
 again.** Reading cue points from Engine DJ and from analysis files follows published descriptions
-of those formats and has not been checked against a real library that has cues.
+of those formats and has not been checked against a real library that has cues. The cue archive in
+backups, and the media keys, are likewise unverified on real hardware: the archive was tested with
+synthetic analysis files, and whether a media key reaches a track the app decodes itself (AIFF,
+WAV) is the browser's decision.
 
 If you have a drive like that and are willing to say what happened, that is the most useful
 feedback there is — see [Please send feedback](#please-send-feedback).
@@ -216,15 +227,24 @@ a OneLibrary on the drive exactly as it is.
   restored library.
 - **Download as .zip**, so a copy can live somewhere that is not the drive — both copies are on
   the stick, so a stick that fails takes them with it. The zip includes the OneLibrary files.
+- **Cue points and beat grids, optionally** (setting **Keep cue points and beat grids with each
+  backup**, off by default). A backup then also gets `analysis.zip` in both backup folders: every
+  track's `ANLZ0000.DAT` whole, and each `ANLZ0000.EXT` cut down to its cue sections, with no
+  waveforms; capped at 128 MB, and a library over the cap is skipped with a note. It is **not**
+  part of Restore: restoring puts the library files back, never cues. Recovery reads cues from the
+  newest such archive only when the drive's own analysis files gave none, and says which backup's
+  date they come from and that anything set since is not there. A failed archive never fails the
+  library backup. Not tried on a real stick or real analysis files with cues.
 - **Automatic backups**, off until you turn them on: when you open the drive and its library
-  has changed since the last backup, one is saved. An unchanged library never adds a copy.
+  has changed since the last backup, one is saved. An unchanged library never adds a copy (a
+  change to cues alone does not trigger one).
   If it fails, the library still opens and a message says the backup did not happen and why.
 - If the library will not open at all, **Backups** is on the error screen too.
 - A plain-text `WHATTODOIFTHISWENTTOSHIT.txt` at the drive root explains how to restore by hand
   with only a file manager.
 
 **What this app writes to a drive, in full:** only when automatic backups are on or you press
-a button in Backups — the two backup folders above, that note, and, when you confirm a
+a button in Backups — the two backup folders above (including `analysis.zip` if you turned that on), that note, and, when you confirm a
 restore, the library files that backup holds in `PIONEER/rekordbox/` — any of `export.pdb`,
 `exportExt.pdb`, `exportLibrary.db`, `exportLibrary.db-wal`, `exportLibrary.db-shm`. Nothing
 else on the drive is ever written, and deletion happens only inside the two backup folders

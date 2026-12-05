@@ -7,14 +7,19 @@ import { AppErrorBoundary } from '@/components/AppErrorBoundary';
 import Index from './pages/Index';
 import NotFound from './pages/NotFound';
 
-// This build can write to a drive, so it cannot promise the drive is untouched
-// the way the viewer does. What it can say truthfully is what protects a save.
-const WHAT_PROTECTS_A_SAVE =
-  'Nothing is being written to your drive now. If you were saving a playlist when this happened, ' +
-  'open the drive again: every save backs the library up first, and Backups can restore it.';
+// True of this build only (the editor, `for-later`). It writes to a drive when a
+// playlist edit is saved, as well as for backups and restores, so it cannot say
+// "we only read it": a crash may have landed mid-write. It says what protects the
+// drive instead. The viewer on `main` makes a narrower promise.
+const DRIVE_PROTECTION =
+  'Your music files were not touched. This app writes to a drive only when you save a playlist edit, ' +
+  'press Back up now, Restore or Delete in Backups, or have switched on automatic backups. If one of ' +
+  'those was running: every playlist save backs the library up first and puts it back if the write ' +
+  'does not verify, a backup only counts once it has been read back and checked, and a restore always ' +
+  'saves what was on the drive first. After reloading, open Backups to see what is on the drive.';
 
 const App = () => (
-  <AppErrorBoundary reassurance={WHAT_PROTECTS_A_SAVE}>
+  <AppErrorBoundary reassurance={DRIVE_PROTECTION}>
     <TooltipProvider>
       <Toaster />
       <Sonner />

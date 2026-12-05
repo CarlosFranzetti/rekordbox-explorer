@@ -1,44 +1,41 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useState, useEffect, useMemo, useRef } from 'react';
 import { Pencil } from 'lucide-react';
 import { PlaylistSidebar } from './PlaylistSidebar';
-import { DriveCompatibilityBanner } from './DriveCompatibilityBanner';
 import { TrackTable } from './TrackTable';
 import { PlayerBar } from './PlayerBar';
-import { AUDIO_ACCEPT, addLooseFiles, type LooseAudio } from '@/lib/audio/loose';
-import { tracksFromFolder } from '@/lib/audio/folder-tracks';
-import { createVirtualRoot, isDirectoryInputSupported, looksLikeDirectoryPick } from '@/lib/virtual-fs';
-import { toast } from '@/hooks/use-toast';
 import { useAudition } from '@/hooks/useAudition';
 import { FileBrowser } from './FileBrowser';
+import { tracksFromFolder } from '@/lib/audio/folder-tracks';
+import { picksAreCopied } from '@/lib/device';
+import { useMediaSession } from '@/hooks/useMediaSession';
+import { usePlayerShortcuts } from '@/hooks/usePlayerShortcuts';
+import { ShortcutsHelp } from './ShortcutsHelp';
 import { SearchBar } from './SearchBar';
-import { ExportMenu } from './ExportMenu';
-import { PlaylistEditor } from './playlist/PlaylistEditor';
-import { BackupsDialog } from './backup/BackupsDialog';
-import { DevicesDialog } from './devices/DevicesDialog';
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { useIsMobile } from '@/hooks/use-mobile';
 import { useSettings } from '@/hooks/useSettings';
+import { useToast } from '@/hooks/use-toast';
 import { usePlaylistEditor } from '@/hooks/usePlaylistEditor';
 import { supportsWriteAccess } from '@/lib/usb/fs';
-import type {
-  FileEntry,
-  LibraryPresence,
-  Playlist,
-  RekordboxDatabase,
-  SortColumn,
-  SortDirection,
-  Track,
-  ViewMode,
-  DriveReport,
-} from '@/types/rekordbox';
+import { ExportMenu } from './ExportMenu';
+import { PlaylistEditor } from './playlist/PlaylistEditor';
+import { DevicesDialog } from './devices/DevicesDialog';
+import { DriveCompatibilityBanner } from './DriveCompatibilityBanner';
+import { createVirtualRoot, isDirectoryInputSupported, looksLikeDirectoryPick } from '@/lib/virtual-fs';
+import { AUDIO_ACCEPT, findLoose, type LooseAudio } from '@/lib/audio/loose';
+import type { RekordboxDatabase, Playlist, Track, ViewMode, SortColumn, SortDirection, FileEntry, LibraryPresence, DriveReport } from '@/types/rekordbox';
 
 interface LibraryViewProps {
   database: RekordboxDatabase;
   libraries?: LibraryPresence;
   drive?: DriveReport;
-  rootHandle: FileSystemDirectoryHandle | null;
+  /** A plain folder with no rekordbox library: open on the file browser. */
+  filesOnly?: boolean;
+  rootHandle?: FileSystemDirectoryHandle | null;
+  /** Audio picked file by file, for browsers that cannot open the drive. */
+  looseAudio?: LooseAudio;
+  onAddAudio?: (files: File[]) => void;
   selectedPlaylist: Playlist | null;
   onSelectPlaylist: (playlist: Playlist | null) => void;
   searchQuery: string;
@@ -53,14 +50,18 @@ interface LibraryViewProps {
   onNavigateUp: () => void;
   onLoadFileEntries: () => void;
   onReset: () => void;
-  onReload: () => void;
+  /** Read the drive again, e.g. after a restore or a playlist write replaced its library files. */
+  onReloadLibrary?: () => void;
 }
 
 export function LibraryView({
   database,
   libraries,
   drive,
+  filesOnly,
   rootHandle,
+  looseAudio,
+  onAddAudio,
   selectedPlaylist,
   onSelectPlaylist,
   searchQuery,
@@ -75,30 +76,32 @@ export function LibraryView({
   onNavigateUp,
   onLoadFileEntries,
   onReset,
-  onReload,
+  onReloadLibrary
 }: LibraryViewProps) {
-  const [viewMode, setViewMode] = useState<ViewMode>('library');
-  const [editorOpen, setEditorOpen] = useState(false);
-  const [backupsOpen, setBackupsOpen] = useState(false);
-  const [devicesOpen, setDevicesOpen] = useState(false);
-
-  const isMobile = useIsMobile();
+  const [viewMode, setViewMode] = useState<ViewMode>(filesOnly ? 'files' : 'library');
   const settings = useSettings();
-  const editor = usePlaylistEditor(database);
-  const canWrite = supportsWriteAccess() && rootHandle !== null;
+  const { hiddenColumns } = settings;
+  const { toast } = useToast();
 
+  // The playlist editor (for-later only). It renders the draft, so the sidebar
+  // shows unsaved work immediately; nothing reaches the drive until a commit.
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [devicesOpen, setDevicesOpen] = useState(false);
+  const editor = usePlaylistEditor(database);
+  const canWrite = supportsWriteAccess() && rootHandle != null;
+  const visiblePlaylists = editor.isDirty ? editor.playlists : database.playlists;
+
+  // Load file entries when switching to files mode
   useEffect(() => {
-    if (viewMode === 'files' && fileEntries.length === 0) onLoadFileEntries();
+    if (viewMode === 'files' && fileEntries.length === 0) {
+      onLoadFileEntries();
+    }
   }, [viewMode, fileEntries.length, onLoadFileEntries]);
 
-  // The editor renders the draft, so the sidebar shows unsaved work immediately.
-  const visiblePlaylists = editor.isDirty ? editor.playlists : database.playlists;
   const currentPlaylistName = selectedPlaylist?.name || 'All Tracks';
 
   // The queue is whatever is on screen, so next/previous follow the sort and
   // filter the user is actually looking at.
-  const [looseAudio, setLooseAudio] = useState<LooseAudio>(() => new Map());
-  const onAddAudio = (files: File[]) => setLooseAudio(previous => addLooseFiles(previous, files));
   const [musicFolder, setMusicFolder] = useState<FileSystemDirectoryHandle | null>(null);
   // In the file browser the audio files of the folder on screen are the
   // queue, so next and previous walk the folder the way they walk a playlist.
@@ -113,7 +116,10 @@ export function LibraryView({
     looseAudio
   );
   const musicFolderInputRef = useRef<HTMLInputElement>(null);
-  const canConnectFolder = 'showDirectoryPicker' in window || isDirectoryInputSupported();
+  // Not on a phone: connecting "the USB folder" there means the phone copies
+  // every track on the stick before anything plays. Tracks are added one by
+  // one or a few at a time instead, through Add audio in the player.
+  const canConnectFolder = !picksAreCopied() && ('showDirectoryPicker' in window || isDirectoryInputSupported());
   const connectMusicFolder = async () => {
     if (!('showDirectoryPicker' in window)) {
       musicFolderInputRef.current?.click();
@@ -130,162 +136,194 @@ export function LibraryView({
       });
     }
   };
-  const audioInputRef = useRef<HTMLInputElement>(null);
-  const [musicPromptDismissed, setMusicPromptDismissed] = useState(false);
-  const needsMusicFolder = canConnectFolder && !rootHandle && !musicFolder &&
-    !musicPromptDismissed && looseAudio.size === 0 && database.tracks.length > 0;
+  // The table lags a keystroke behind on purpose: the search box stays
+  // responsive and the rows are redrawn when React has a moment.
+  const tableTracks = useDeferredValue(filteredTracks);
+  // Stable, so the memoised table is not redrawn on every position tick.
   const play = audition.play;
   const playTrack = useCallback((track: Track) => void play(track), [play]);
+  const audioInputRef = useRef<HTMLInputElement>(null);
 
-
-  const sidebar = (
-    <PlaylistSidebar
-      playlists={visiblePlaylists}
-      libraries={libraries}
-      selectedPlaylist={selectedPlaylist}
-      onSelectPlaylist={(playlist) => {
-        onSelectPlaylist(playlist);
-      }}
-      viewMode={viewMode}
-      onViewModeChange={(mode) => {
-        setViewMode(mode);
-      }}
-      trackCount={database.tracks.length}
-      rootHandle={rootHandle}
-      onReset={onReset}
-      settings={settings}
-      onOpenBackups={() => {
-        setBackupsOpen(true);
-      }}
-      onOpenDevices={() => {
-        setDevicesOpen(true);
-      }}
-    />
-  );
-
-  const content = (
-    <div className="flex h-full min-w-0 flex-col overflow-hidden">
-      {drive && <DriveCompatibilityBanner drive={drive} />}
-      {needsMusicFolder && (
-        <section
-          aria-label="Connect your USB for playback"
-          className="flex flex-wrap items-center gap-3 border-b border-primary/30 bg-primary/10 px-4 py-3"
-        >
-          <div className="min-w-0 flex-1 basis-48">
-            <h2 className="text-sm font-semibold">Library loaded. Connect your music.</h2>
-            <p className="text-xs text-muted-foreground">
-              Choose the USB drive or its Contents folder once to play your tracks.
-            </p>
-          </div>
-          <Button onClick={() => void connectMusicFolder()}>Choose USB folder</Button>
-          <Button variant="ghost" onClick={() => setMusicPromptDismissed(true)}>Not now</Button>
-        </section>
-      )}
-      <header className="flex shrink-0 flex-col gap-2 border-b border-border bg-card px-3 py-2 sm:px-4 sm:py-3">
-        <div className="flex items-center gap-2">
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            <h1 className="truncate text-base font-semibold text-foreground sm:text-lg">
-              {viewMode === 'files' ? 'File Browser' : currentPlaylistName}
-            </h1>
-            {viewMode === 'library' && (
-              <span className="shrink-0 text-xs text-muted-foreground sm:text-sm">
-                {filteredTracks.length}
-              </span>
-            )}
-            {editor.isDirty && (
-              <Badge variant="secondary" className="shrink-0">
-                {editor.changes.length} unsaved
-              </Badge>
-            )}
-          </div>
-
-          {viewMode === 'library' && (
-            <div className="flex shrink-0 items-center gap-1.5">
-              <Button
-                variant={editor.isDirty ? 'default' : 'outline'}
-                size="sm"
-                className="h-9 gap-1.5"
-                onClick={() => setEditorOpen(true)}
-                aria-label="Edit playlists"
-              >
-                <Pencil className="h-4 w-4" />
-                <span className="hidden sm:inline">Edit</span>
-              </Button>
-              <ExportMenu
-                tracks={filteredTracks}
-                playlists={visiblePlaylists}
-                playlistName={currentPlaylistName}
-                columns={settings.exportColumns}
-                pdfPageSize={settings.pdfPageSize}
-                pdfOrientation={settings.pdfOrientation}
-                pdfIncludeNumbers={settings.pdfIncludeNumbers}
-                pdfIncludeFooter={settings.pdfIncludeFooter}
-              />
-            </div>
-          )}
-        </div>
-
-        {viewMode === 'library' && (
-          <div className={isMobile ? 'w-full' : 'w-72 max-w-[35vw] self-end'}>
-            <SearchBar value={searchQuery} onChange={onSearchChange} />
-          </div>
-        )}
-      </header>
-
-      <main className="min-h-0 flex-1 overflow-hidden" style={{ paddingBottom: 'var(--player-h, 0px)' }}>
-        {viewMode === 'library' ? (
-          <TrackTable
-            onPlay={playTrack}
-            nowPlayingId={audition.track?.id ?? null}
-            tracks={filteredTracks}
-            sortColumn={sortColumn}
-            sortDirection={sortDirection}
-            onSort={onSort}
-            hiddenColumns={settings.hiddenColumns}
-          />
-        ) : (
-          <FileBrowser
-            onPlay={(name) => {
-              const track = fileTracks.find((t) => t.title === name);
-              if (track) void audition.play(track);
-            }}
-            nowPlaying={
-              audition.track && fileTracks.some((t) => t.id === audition.track!.id && t.filePath === audition.track!.filePath)
-                ? audition.track.title
-                : null
-            }
-            entries={fileEntries}
-            path={directoryPath}
-            onNavigate={onNavigateToDirectory}
-            onNavigateUp={onNavigateUp}
-          />
-        )}
-      </main>
-    </div>
-  );
+  // Shortcut keys. See lib/shortcuts.ts for which keys and why those.
+  const [showShortcuts, setShowShortcuts] = useState(false);
+  const [reveal, setReveal] = useState<{ id: number; n: number } | null>(null);
+  const playingId = audition.track?.id ?? null;
+  usePlayerShortcuts({
+    toggle: () => void audition.toggle(),
+    next: audition.next,
+    previous: audition.previous,
+    seekForward: () => audition.seek(Math.min(audition.duration || Infinity, audition.position + 5)),
+    seekBack: () => audition.seek(Math.max(0, audition.position - 5)),
+    seekForwardFar: () => audition.seek(Math.min(audition.duration || Infinity, audition.position + 30)),
+    seekBackFar: () => audition.seek(Math.max(0, audition.position - 30)),
+    restart: () => audition.seek(0),
+    volumeUp: () => audition.setVolume((audition.muted ? 0 : audition.volume) + 0.1),
+    volumeDown: () => audition.setVolume((audition.muted ? 0 : audition.volume) - 0.1),
+    mute: audition.toggleMute,
+    stop: audition.stop,
+    search: () => {
+      // The box only exists in the library view; go there first.
+      setViewMode('library');
+      requestAnimationFrame(() => {
+        const box = document.querySelector<HTMLInputElement>('[data-library-search]');
+        box?.focus();
+        box?.select();
+      });
+    },
+    reveal: () => {
+      if (playingId == null) return;
+      setViewMode('library');
+      setReveal((r) => ({ id: playingId, n: (r?.n ?? 0) + 1 }));
+    },
+    help: () => setShowShortcuts(true),
+  });
+  // The same transport, for media keys, headsets and the lock screen.
+  useMediaSession({
+    track: audition.track,
+    playing: audition.playing,
+    position: audition.position,
+    duration: audition.duration,
+    hasNext: audition.hasNext,
+    hasPrevious: audition.hasPrevious,
+    onToggle: () => void audition.toggle(),
+    onNext: audition.next,
+    onPrevious: audition.previous,
+    onSeek: audition.seek,
+    onStop: audition.stop,
+  });
+  const [musicPromptDismissed, setMusicPromptDismissed] = useState(false);
+  const needsMusicFolder = canConnectFolder && !rootHandle && !musicFolder &&
+    !musicPromptDismissed && database.tracks.some((track) => !findLoose(looseAudio, track.filePath));
 
   return (
-    <div className="h-[100dvh] bg-background">
-      {/*
-        One layout everywhere: playlists visible beside the tracks, on a phone as
-        much as on a desktop. An earlier version put the sidebar behind a
-        hamburger below 768px, which is the conventional mobile pattern but the
-        wrong one here — the playlist tree *is* the app, and hiding it costs a
-        tap on every navigation. The panel is resizable, so anyone who wants the
-        table full-width can drag it there.
-      */}
+    <div className="h-screen bg-background">
       <ResizablePanelGroup direction="horizontal" className="h-full">
-        <ResizablePanel
-          defaultSize={isMobile ? 40 : 24}
-          minSize={isMobile ? 20 : 16}
-          maxSize={isMobile ? 60 : 40}
-          className="min-w-0"
-        >
-          {sidebar}
+        <ResizablePanel defaultSize={24} minSize={16} maxSize={40} className="min-w-0">
+          <PlaylistSidebar
+            playlists={visiblePlaylists}
+            libraries={libraries}
+            rootHandle={rootHandle}
+            selectedPlaylist={selectedPlaylist}
+            onSelectPlaylist={onSelectPlaylist}
+            viewMode={viewMode}
+            onViewModeChange={setViewMode}
+            trackCount={database.tracks.length}
+            onReset={onReset}
+            settings={settings}
+            onOpenDevices={() => setDevicesOpen(true)}
+            onReloadLibrary={onReloadLibrary}
+          />
         </ResizablePanel>
+
         <ResizableHandle withHandle />
-        <ResizablePanel defaultSize={isMobile ? 60 : 76} minSize={isMobile ? 40 : 45} className="min-w-0">
-          {content}
+
+        <ResizablePanel defaultSize={76} minSize={60} className="min-w-0">
+          <div className="flex h-full flex-col overflow-hidden">
+            {drive && <DriveCompatibilityBanner drive={drive} />}
+            {needsMusicFolder && (
+              <section
+                aria-label="Connect your USB for playback"
+                className="flex flex-wrap items-center gap-3 border-b border-primary/30 bg-primary/10 px-4 py-3"
+              >
+                <div className="min-w-0 flex-1 basis-48">
+                  <h2 className="text-sm font-semibold">Library loaded. Connect your music.</h2>
+                  <p className="text-xs text-muted-foreground">
+                    Choose the USB drive or its Contents folder once to play your tracks.
+                  </p>
+                </div>
+                <Button onClick={() => void connectMusicFolder()}>Choose USB folder</Button>
+                <Button variant="ghost" onClick={() => setMusicPromptDismissed(true)}>Not now</Button>
+              </section>
+            )}
+            <header className="flex items-center justify-between border-b border-border bg-card px-4 py-3">
+              <div className="flex min-w-0 items-center gap-4">
+                <h1 className="truncate text-lg font-semibold text-foreground">
+                  {viewMode === 'files' ? 'File Browser' : currentPlaylistName}
+                </h1>
+                {viewMode === 'library' && (
+                  <span className="shrink-0 text-sm text-muted-foreground">
+                    {filteredTracks.length} track{filteredTracks.length !== 1 ? 's' : ''}
+                  </span>
+                )}
+                {editor.isDirty && (
+                  <Badge variant="secondary" className="shrink-0">
+                    {editor.changes.length} unsaved
+                  </Badge>
+                )}
+              </div>
+
+              {viewMode === 'library' && (
+                <div className="flex items-center gap-2">
+                  <div className="w-72 max-w-[35vw]">
+                    <SearchBar value={searchQuery} onChange={onSearchChange} />
+                  </div>
+                  {!filesOnly && (
+                    <Button
+                      variant={editor.isDirty ? 'default' : 'outline'}
+                      size="sm"
+                      className="h-9 gap-1.5"
+                      onClick={() => setEditorOpen(true)}
+                      aria-label="Edit playlists"
+                    >
+                      <Pencil className="h-4 w-4" />
+                      <span className="hidden sm:inline">Edit</span>
+                    </Button>
+                  )}
+                  <ExportMenu
+                    tracks={filteredTracks}
+                    playlists={visiblePlaylists}
+                    playlistName={currentPlaylistName}
+                    columns={settings.exportColumns}
+                    pdfPageSize={settings.pdfPageSize}
+                    pdfOrientation={settings.pdfOrientation}
+                    pdfIncludeNumbers={settings.pdfIncludeNumbers}
+                    pdfIncludeFooter={settings.pdfIncludeFooter}
+                  />
+                </div>
+              )}
+            </header>
+
+            <main className="flex-1 overflow-hidden" style={{ paddingBottom: 'var(--player-h, 0px)' }}>
+              {viewMode === 'library' && filesOnly ? (
+                <div className="flex h-full items-center justify-center p-6 text-center text-sm text-muted-foreground">
+                  <p>
+                    This folder has no rekordbox library, so there are no playlists to show.
+                    <br />
+                    <button className="mt-2 text-primary underline-offset-2 hover:underline" onClick={() => setViewMode('files')}>
+                      Browse and play its files
+                    </button>
+                  </p>
+                </div>
+              ) : viewMode === 'library' ? (
+                <TrackTable
+                  onPlay={playTrack}
+                  nowPlayingId={audition.track?.id ?? null}
+                  tracks={tableTracks}
+                  reveal={reveal}
+                  sortColumn={sortColumn}
+                  sortDirection={sortDirection}
+                  onSort={onSort}
+                  hiddenColumns={hiddenColumns}
+                />
+              ) : (
+                <FileBrowser
+                  onPlay={(name) => {
+                    const track = fileTracks.find((t) => t.title === name);
+                    if (track) void audition.play(track);
+                  }}
+                  nowPlaying={
+                    audition.track && fileTracks.some((t) => t.id === audition.track!.id && t.filePath === audition.track!.filePath)
+                      ? audition.track.title
+                      : null
+                  }
+                  entries={fileEntries}
+                  path={directoryPath}
+                  onNavigate={onNavigateToDirectory}
+                  onNavigateUp={onNavigateUp}
+                />
+              )}
+            </main>
+          </div>
         </ResizablePanel>
       </ResizablePanelGroup>
 
@@ -300,61 +338,58 @@ export function LibraryView({
           e.target.value = '';
           if (!files.length) return;
           if (looksLikeDirectoryPick(files)) setMusicFolder(createVirtualRoot(files));
-          else onAddAudio(files);
+          else onAddAudio?.(files);
         }}
       />
 
-      <input
-        ref={audioInputRef}
-        type="file"
-        multiple
-        accept={AUDIO_ACCEPT}
-        className="hidden"
-        onChange={(e) => {
-          // Copy before clearing: resetting the input empties the live list.
-          const picked = Array.from(e.target.files ?? []);
-          e.target.value = '';
-          if (picked.length > 0) onAddAudio(picked);
-        }}
-      />
+      {onAddAudio && (
+        <input
+          ref={audioInputRef}
+          type="file"
+          multiple
+          accept={AUDIO_ACCEPT}
+          className="hidden"
+          onChange={(e) => {
+            // Copy before clearing: resetting the input empties the live list.
+            const picked = Array.from(e.target.files ?? []);
+            e.target.value = '';
+            if (picked.length > 0) onAddAudio(picked);
+          }}
+        />
+      )}
 
-      <PlayerBar
-        {...audition}
-        onConnectFolder={canConnectFolder ? () => void connectMusicFolder() : undefined}
-        onAddAudio={() => audioInputRef.current?.click()}
-        onToggle={() => void audition.toggle()}
-        onSeek={audition.seek}
-        onNext={audition.next}
-        onPrevious={audition.previous}
-        onClose={audition.stop}
-      />
+      {showShortcuts && <ShortcutsHelp onClose={() => setShowShortcuts(false)} />}
 
       <PlaylistEditor
         open={editorOpen}
         onOpenChange={setEditorOpen}
         editor={editor}
         tracks={database.tracks}
-        root={rootHandle}
+        root={rootHandle ?? null}
         canWrite={canWrite}
         backupLimit={settings.backupLimit}
         onCommitted={() => {
           setEditorOpen(false);
-          onReload();
+          onReloadLibrary?.();
         }}
       />
 
-      <BackupsDialog
-        open={backupsOpen}
-        onOpenChange={setBackupsOpen}
-        root={rootHandle}
-        canWrite={canWrite}
-        backupLimit={settings.backupLimit}
-        trackCount={database.tracks.length}
-        playlistCount={database.playlists.length}
-        onRestored={onReload}
-      />
-
       <DevicesDialog open={devicesOpen} onOpenChange={setDevicesOpen} />
+
+      <PlayerBar
+        {...audition}
+        onConnectFolder={canConnectFolder ? () => void connectMusicFolder() : undefined}
+        onAddAudio={onAddAudio ? () => audioInputRef.current?.click() : undefined}
+        onToggle={() => void audition.toggle()}
+        onSeek={audition.seek}
+        onNext={audition.next}
+        onPrevious={audition.previous}
+        onClose={audition.stop}
+        volume={audition.volume}
+        muted={audition.muted}
+        onVolume={audition.setVolume}
+        onMute={audition.toggleMute}
+      />
     </div>
   );
 }

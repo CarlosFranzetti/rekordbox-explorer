@@ -36,7 +36,7 @@ the phone's doing and stays on the phone.
 
 | Where | What | How to clear |
 |---|---|---|
-| `localStorage` | Theme, text size, column layout, player volume (`rekordbox-volume`), and your backup choices (whether automatic backups are on, how many to keep) | Clear site data in your browser |
+| `localStorage` | Theme, text size, column layout, player volume (`rekordbox-volume`), and your backup choices (whether automatic backups are on, how many to keep, whether to keep cue points and beat grids with each backup: `backupCues`) | Clear site data in your browser |
 
 Nothing else is stored in your browser; the live build uses no IndexedDB.
 
@@ -45,7 +45,7 @@ only if you switch automatic backups on or press a button in **Backups**, and th
 
 | Where on the drive | What | When |
 |---|---|---|
-| `RBXPLORER_BACKUPS/` and `PIONEER/rekordbox/RBXPLORER_SAFETY/` | Copies of `export.pdb`, `exportExt.pdb`, and — when the drive has them — `exportLibrary.db` with its `-wal` and `-shm` (backups), each with a small `backup.json` | Automatic backups on, or **Back up now** |
+| `RBXPLORER_BACKUPS/` and `PIONEER/rekordbox/RBXPLORER_SAFETY/` | Copies of `export.pdb`, `exportExt.pdb`, and — when the drive has them — `exportLibrary.db` with its `-wal` and `-shm` (backups), each with a small `backup.json`, and, only if you turned on **Keep cue points and beat grids with each backup**, an `analysis.zip` of your tracks' analysis files (cue points and beat grids) | Automatic backups on, or **Back up now** |
 | `WHATTODOIFTHISWENTTOSHIT.txt` at the drive root | Plain-text instructions for restoring by hand | Whenever a backup is made, deleted or restored |
 | `PIONEER/rekordbox/` library files: `export.pdb`, `exportExt.pdb`, `exportLibrary.db`, `exportLibrary.db-wal`, `exportLibrary.db-shm` | The ones in the backup you chose are replaced with its copies; a leftover `exportLibrary.db-wal` / `-shm` that the backup does not have is removed | Only when you confirm **Restore this backup**; what was there is saved as a new backup first |
 
@@ -53,7 +53,7 @@ It deletes files only inside the two backup folders (old backups, or one you del
 restore, a leftover `exportLibrary.db-wal` / `-shm` that the chosen backup does not have (saved
 first), and, if a restore fails its check on a drive that had no library file there before, the
 half-written file that restore itself had just created. It never
-writes to your music, your artwork or your analysis files, and it writes to the OneLibrary
+writes to your music, your artwork or your original analysis files (the `analysis.zip` is a copy of them), and it writes to the OneLibrary
 database only when you confirm a restore of a backup that holds it. Backups
 stay on the drive; the app never uploads them — **Download as .zip** saves a copy to your own
 computer, and that is the only way one leaves the drive.

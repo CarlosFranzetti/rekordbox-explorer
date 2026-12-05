@@ -3,6 +3,7 @@ import { decodePcmChunk, probePcmBlob, readRange, type PcmLayout } from '@/lib/a
 import { formatFor, unsupportedMessage } from '@/lib/audio/formats';
 import { AudioFileAccessError, fileAtPath } from '@/lib/audio/file';
 import { findLoose, type LooseAudio } from '@/lib/audio/loose';
+import { picksAreCopied } from '@/lib/device';
 import type { Track } from '@/types/rekordbox';
 
 /**
@@ -89,6 +90,17 @@ function frameNow(st: Stream): number {
   return Math.min(st.layout.frames, st.anchorFrame + elapsed * st.layout.sampleRate);
 }
 
+const VOLUME_KEY = 'rekordbox-volume';
+
+function readStoredVolume(): number {
+  try {
+    const stored = Number(localStorage.getItem(VOLUME_KEY));
+    return Number.isFinite(stored) && stored > 0 && stored <= 1 ? stored : 1;
+  } catch {
+    return 1;
+  }
+}
+
 export interface AuditionState {
   track: Track | null;
   playing: boolean;
@@ -139,6 +151,52 @@ export function useAudition(
   const index = track ? queue.findIndex((t) => t.id === track.id) : -1;
 
   /** Stop the scheduler and every source already handed to the context. */
+  // Volume. There was none: playback ran at whatever the system was set to,
+  // and a quiet preview in a loud booth meant reaching for the computer's own
+  // controls. One level for both engines — the <audio> element's own volume,
+  // and a gain node in front of the output for decoded audio. Remembered
+  // between visits, since nobody wants to turn it down again every time.
+  const [volume, setVolumeState] = useState<number>(() => readStoredVolume());
+  const [muted, setMuted] = useState(false);
+  const gainsRef = useRef(new WeakMap<AudioContext, GainNode>());
+  const levelRef = useRef(1);
+  levelRef.current = muted ? 0 : volume;
+
+  /** Where decoded audio is sent: a gain node, made once per context. */
+  const outputFor = useCallback((ctx: AudioContext): AudioNode => {
+    // No gain node to be had: play at full level rather than not at all.
+    if (typeof ctx.createGain !== 'function') return ctx.destination;
+    let gain = gainsRef.current.get(ctx);
+    if (!gain) {
+      gain = ctx.createGain();
+      gain.gain.value = levelRef.current;
+      gain.connect(ctx.destination);
+      gainsRef.current.set(ctx, gain);
+    }
+    return gain;
+  }, []);
+
+  useEffect(() => {
+    const level = muted ? 0 : volume;
+    if (audioRef.current) audioRef.current.volume = level;
+    const ctx = ctxRef.current;
+    const gain = ctx ? gainsRef.current.get(ctx) : undefined;
+    // A short ramp rather than a jump, which is audible as a click.
+    if (ctx && gain) gain.gain.setTargetAtTime(level, ctx.currentTime, 0.015);
+  }, [volume, muted]);
+
+  const setVolume = useCallback((next: number) => {
+    const clamped = Math.min(1, Math.max(0, Number.isFinite(next) ? next : 1));
+    setVolumeState(clamped);
+    if (clamped > 0) setMuted(false);
+    try {
+      localStorage.setItem(VOLUME_KEY, String(clamped));
+    } catch {
+      // Private mode or blocked storage: the level just is not remembered.
+    }
+  }, []);
+  const toggleMute = useCallback(() => setMuted((m) => !m), []);
+
   const haltStream = useCallback(() => {
     genRef.current += 1;
     const st = streamRef.current;
@@ -282,7 +340,7 @@ export function useAudition(
 
           const node = ctx.createBufferSource();
           node.buffer = buffer;
-          node.connect(ctx.destination);
+          node.connect(outputFor(ctx));
           const last = st.readFrame + got >= layout.frames;
           node.onended = () => {
             st.nodes.delete(node);
@@ -316,7 +374,7 @@ export function useAudition(
         if (st.pumpingGen === gen) st.pumpingGen = null;
       }
     },
-    [haltStream]
+    [haltStream, outputFor]
   );
 
   /** (Re)start the scheduler at `frame`; stops whatever was scheduled before. */
@@ -435,7 +493,22 @@ export function useAudition(
           setNeedsAudio(true);
           setError(
             `Only the library is open, not the music. Add ${next.filePath.split('/').pop() || 'this track'} ` +
-              'from your drive, or connect the music folder once to play all its tracks.'
+              // A phone is never offered the whole folder: it would copy every track first.
+              (picksAreCopied()
+                ? 'from your drive to hear it.'
+                : 'from your drive, or connect the music folder once to play all its tracks.')
+          );
+          setLoading(false);
+          setPlaying(false);
+          return;
+        }
+
+        // An empty file is not a format problem and must not be described as
+        // one: "the track is fine and will play on a CDJ" is false for it.
+        if (file.size === 0) {
+          setError(
+            `${next.filePath.split('/').pop() || 'This file'} is empty (0 bytes). It was not copied to the drive ` +
+              'completely and will not play on a player either. Export or copy that track again.'
           );
           setLoading(false);
           setPlaying(false);
@@ -467,6 +540,7 @@ export function useAudition(
         const url = URL.createObjectURL(file);
         objectUrlRef.current = url;
         const audio = new Audio();
+        audio.volume = levelRef.current;
         audioRef.current = audio;
         audio.src = url;
         audio.onloadedmetadata = () => setDuration(audio.duration || next.duration || 0);
@@ -627,5 +701,17 @@ export function useAudition(
     hasNext: index >= 0 && index < queue.length - 1,
   };
 
-  return { ...state, play, toggle, seek, stop, next: () => skip(1), previous: () => skip(-1) };
+  return {
+    ...state,
+    play,
+    toggle,
+    seek,
+    stop,
+    next: () => skip(1),
+    previous: () => skip(-1),
+    volume,
+    muted,
+    setVolume,
+    toggleMute,
+  };
 }

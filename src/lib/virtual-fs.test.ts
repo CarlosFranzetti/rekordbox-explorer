@@ -103,3 +103,22 @@ describe('looksLikeDirectoryPick', () => {
     expect(looksLikeDirectoryPick([])).toBe(false);
   });
 });
+
+describe('names handed back by a virtual folder', () => {
+  // A rebuilt XML wrote the composed form of a name that was decomposed on the
+  // disk, so the path in it did not exist. Lookups are forgiving; listings
+  // must be exact.
+  it('lists files and folders under the names they have on disk', async () => {
+    const decomposed = 'Café';
+    const file = new File(['x'], `${decomposed}.mp3`);
+    Object.defineProperty(file, 'webkitRelativePath', { value: `USB/${decomposed}/${decomposed}.mp3` });
+    const root = createVirtualRoot([file]);
+    const dirs: string[] = [];
+    for await (const [name] of root.entries()) dirs.push(name);
+    expect(dirs).toEqual([decomposed]);
+    const inner = await root.getDirectoryHandle('Café'); // composed still finds it
+    const names: string[] = [];
+    for await (const [name, handle] of inner.entries()) names.push(name, handle.name);
+    expect(names).toEqual([`${decomposed}.mp3`, `${decomposed}.mp3`]);
+  });
+});

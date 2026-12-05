@@ -49,6 +49,86 @@ function blankPageCount(bytes: Uint8Array, pageSize: number, limit: number): num
   return blank;
 }
 
+interface TablePointer {
+  first: number;
+  last: number;
+}
+
+/** The table list in the file header: 16 bytes each from 0x1c. */
+function readTablePointers(view: DataView, numTables: number, fileLength: number): TablePointer[] {
+  const out: TablePointer[] = [];
+  // More tables than the format has ever had means the header is not to be trusted.
+  if (numTables === 0 || numTables > 64) return out;
+  for (let i = 0; i < numTables; i++) {
+    const at = 0x1c + i * 16;
+    if (at + 16 > fileLength) break;
+    const first = view.getUint32(at + 8, true);
+    const last = view.getUint32(at + 12, true);
+    // A pointer past a million pages is noise, not a table.
+    if (first === 0 || last === 0 || first > 1_000_000 || last > 1_000_000) continue;
+    out.push({ first, last });
+  }
+  return out;
+}
+
+/**
+ * Pages that are neither blank nor a real page. A real page begins with four
+ * zero bytes and then its own index (Deep Symmetry, "Page header"), which makes
+ * an overwritten one easy to tell apart without reading its rows.
+ */
+function garbledPageCount(bytes: Uint8Array, view: DataView, lenPage: number, pages: number): number {
+  let garbled = 0;
+  for (let page = 1; page < pages; page++) {
+    const start = page * lenPage;
+    if (start + 8 > bytes.length) break;
+    const headerOk = view.getUint32(start, true) === 0 && view.getUint32(start + 4, true) === page;
+    if (headerOk) continue;
+    let allZero = true;
+    for (let i = start; i < start + lenPage && i < bytes.length; i++) {
+      if (bytes[i] !== 0) {
+        allZero = false;
+        break;
+      }
+    }
+    if (!allZero) garbled++;
+  }
+  return garbled;
+}
+
+/** Pages on a table's chain that are entirely zero. Each page is counted once. */
+function blankPagesInChains(
+  bytes: Uint8Array,
+  view: DataView,
+  lenPage: number,
+  present: number,
+  tables: TablePointer[]
+): number {
+  const seen = new Set<number>();
+  let blank = 0;
+  for (const table of tables) {
+    let page = table.first;
+    // Bounded by the pages there are; `seen` stops a chain that loops.
+    while (page > 0 && page < present && !seen.has(page)) {
+      seen.add(page);
+      const start = page * lenPage;
+      let allZero = true;
+      for (let i = start; i < start + lenPage; i++) {
+        if (bytes[i] !== 0) {
+          allZero = false;
+          break;
+        }
+      }
+      if (allZero) {
+        blank++;
+        break; // A blank page names no next page; the chain ends here.
+      }
+      if (page === table.last) break;
+      page = view.getUint32(start + 12, true);
+    }
+  }
+  return blank;
+}
+
 /**
  * Assess a legacy `export.pdb` / `exportExt.pdb`.
  *
@@ -73,7 +153,6 @@ export function assessPdb(bytes: Uint8Array): Assessment {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const lenPage = view.getUint32(0x04, true);
   const numTables = view.getUint32(0x08, true);
-  const nextUnused = view.getUint32(0x0c, true);
   const sequence = view.getUint32(0x14, true);
 
   if (lenPage < 512 || lenPage > 1024 * 1024 || (lenPage & (lenPage - 1)) !== 0) {
@@ -89,15 +168,51 @@ export function assessPdb(bytes: Uint8Array): Assessment {
   }
 
   const present = Math.floor(bytes.length / lenPage);
-  const expected = nextUnused || present;
-  const blank = blankPageCount(bytes, lenPage, present);
+  const tables = readTablePointers(view, numTables, bytes.length);
+  // How many pages the file should hold is the highest page any table actually
+  // ends on, plus one. NOT `next_unused_page`: that also counts the page numbers
+  // rekordbox has reserved for each table's next page ("empty candidate"), which
+  // are not in the file yet. Measured against it, every healthy export looked
+  // 15% short and was reported as cut off. Confirmed on a real export — see
+  // src/test/fixtures/real/README.md. The header value is only the fallback
+  // for a file whose table list cannot be read.
+  const lastUsed = tables.reduce((max, t) => Math.max(max, t.last), 0);
+  // The header's own page count is used only when the header lists no tables
+  // at all, where there is nothing better to measure against.
+  const nextUnused = view.getUint32(0x0c, true);
+  const expected = tables.length > 0 ? lastUsed + 1 : numTables === 0 ? nextUnused || present : present;
+  // Blank pages are normal inside a healthy file. What is not normal is a
+  // blank page where a table's chain says its rows are — that page was
+  // allocated and never written.
+  const blankInChains = blankPagesInChains(bytes, view, lenPage, present, tables);
+  // With no table list to follow, any blank page is all there is to go on.
+  const blank = tables.length > 0 && blankInChains === 0 ? 0 : blankPageCount(bytes, lenPage, present);
   const completeness = expected > 0 ? Math.min(1, present / expected) : 1;
 
   detail.push(`Header: page size ${lenPage}, ${numTables} tables, ${expected} pages, sequence ${sequence}.`);
   detail.push(`File holds ${present} pages (${bytes.length.toLocaleString()} bytes).`);
-  if (blank > 0) detail.push(`${blank} of those pages are entirely blank.`);
+  if (blank > 0) detail.push(`${blank} pages that should hold rows are entirely blank.`);
 
-  if (present >= expected && blank === 0) {
+  // With no readable table list there is nothing to measure the file against.
+  // Do not fall back to calling it cut short: say what is actually known.
+  // The header promises tables and not one pointer to them is usable.
+  if (tables.length === 0 && numTables > 0) {
+    return {
+      health: 'damaged',
+      completeness: 1,
+      pagesPresent: present,
+      pagesExpected: present,
+      pagesBlank: 0,
+      summary:
+        "This database's own index — the list at the start that says where each table is — cannot be read, " +
+        'so the ordinary reader finds nothing in it. The pages behind it may well be intact; recovery scans for them directly.',
+      detail,
+    };
+  }
+
+  const garbled = garbledPageCount(bytes, view, lenPage, Math.min(present, expected));
+
+  if (present >= expected && blank === 0 && garbled === 0) {
     return {
       health: 'ok',
       completeness: 1,
@@ -128,6 +243,27 @@ export function assessPdb(bytes: Uint8Array): Assessment {
       detail,
     };
   }
+
+  // A page is either untouched (all zero) or starts with a header that names
+  // its own position. Anything else is a page overwritten with other data —
+  // erased flash reads back as 0xFF, for one. Zero pages were caught above;
+  // this catches the rest, which used to pass as "complete, 100% present"
+  // while the playlists on those pages were gone.
+  if (garbled > 0) {
+    detail.push(`${garbled} pages do not start with a valid page header.`);
+    return {
+      health: 'damaged',
+      completeness: (present - garbled) / Math.max(1, present),
+      pagesPresent: present,
+      pagesExpected: expected,
+      pagesBlank: blank,
+      summary:
+        `${garbled} of this database's ${present} pages have been overwritten with other data, so whatever was on them — ` +
+        'tracks or playlists — is missing. The file is the right size; it is not cut short.',
+      detail,
+    };
+  }
+
 
   return {
     health: blank > present / 2 ? 'unwritten' : 'damaged',
@@ -266,7 +402,8 @@ export function describeSidecar(name: string, bytes: number): string | null {
     if (bytes === 0) return null;
     return (
       `There is a ${Math.round(bytes / 1024)} KB write-ahead log beside this database that cannot be ` +
-      'replayed here, so recent changes may be missing. Ejecting the drive properly from rekordbox flushes it.'
+      'replayed here, so recent changes may be missing. Copy the library files somewhere safe before connecting the ' +
+      'drive to rekordbox: version 7.3 and later starts updating a drive as soon as it is connected.'
     );
   }
   return null;

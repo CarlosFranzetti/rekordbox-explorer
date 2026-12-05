@@ -23,6 +23,7 @@ import {
   type SettingsApi,
 } from '@/hooks/useSettings';
 import { MAX_BACKUP_LIMIT, MIN_BACKUP_LIMIT } from '@/lib/usb/backup';
+import { canWriteToDirectory } from '@/lib/usb/fs';
 import { EXPORT_COLUMNS, EXPORT_COLUMN_LABEL } from '@/lib/export/exporters';
 
 export type ColorScheme = 'dark' | 'midnight' | 'light' | 'arctic';
@@ -45,9 +46,12 @@ const TABLE_COLUMNS = [
 
 interface SettingsPanelProps {
   settings: SettingsApi;
+  /** The open drive, to say whether automatic backups can write to it. */
+  rootHandle?: FileSystemDirectoryHandle | null;
 }
 
-export function SettingsPanel({ settings }: SettingsPanelProps) {
+export function SettingsPanel({ settings, rootHandle = null }: SettingsPanelProps) {
+  const writable = canWriteToDirectory(rootHandle);
   const [open, setOpen] = useState(false);
   const { adjustFontSize } = settings;
 
@@ -289,18 +293,20 @@ export function SettingsPanel({ settings }: SettingsPanelProps) {
 
               <section className="flex items-start justify-between gap-4">
                 <div>
-                  <Label htmlFor="backup-open" className="text-sm font-normal">
-                    Back up when a drive is opened
+                  <Label htmlFor="setting-auto-backup" className="text-sm font-normal">
+                    Back up the drive automatically when I open it
                   </Label>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    Takes one snapshot the first time you open each drive, so you always have a
-                    known-good starting point.
+                    {writable
+                      ? 'Off by default. When on, a checked copy of the library is saved on the drive, in its two backup folders only, if it changed since the last one. Saving a playlist edit always makes its own backup first, whatever this says.'
+                      : 'Needs Chrome or Edge on a computer. This drive was opened read-only, so nothing will be written to it.'}
                   </p>
                 </div>
                 <Switch
-                  id="backup-open"
-                  checked={settings.backupOnOpen}
-                  onCheckedChange={settings.setBackupOnOpen}
+                  id="setting-auto-backup"
+                  checked={settings.autoBackup}
+                  disabled={!writable}
+                  onCheckedChange={settings.setAutoBackup}
                 />
               </section>
 

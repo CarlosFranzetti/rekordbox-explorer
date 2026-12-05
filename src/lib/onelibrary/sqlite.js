@@ -101,6 +101,10 @@ export class SQLiteDatabase {
    * does not fit on its page.
    */
   _payload(page, offset, totalLen) {
+    // The length is a varint read from the file. A record cannot be larger
+    // than the database it is in, and believing one that claims to be would
+    // let eight kilobytes of crafted file ask for gigabytes of memory.
+    if (totalLen > this.data.length) throw new SQLiteError('record longer than the file');
     const maxLocal = this.usable - 35;
     if (totalLen <= maxLocal) return page.subarray(offset, offset + totalLen);
 
@@ -126,42 +130,66 @@ export class SQLiteDatabase {
     return out;
   }
 
-  /** Walk a table b-tree, yielding [rowid, values] for every row. */
-  *_walk(pageNo) {
+  /**
+   * Walk a table b-tree, yielding [rowid, values] for every row.
+   *
+   * A real b-tree visits each page once. A damaged or crafted one can point
+   * an interior page at itself, or at the same child a thousand times over,
+   * which turns sixteen kilobytes into a million rows and then a billion. So
+   * every page is visited at most once per walk: the second pointer to it is
+   * ignored, which is also the forgiving reading of a file that lost pages.
+   *
+   * A cell that cannot be decoded is skipped rather than ending the walk —
+   * the rows after it on a half-written page are often intact.
+   */
+  *_walk(pageNo, seen = new Set()) {
+    if (seen.has(pageNo)) return;
+    seen.add(pageNo);
     const page = this._page(pageNo);
     if (!page.length) return;
     // Page 1 carries the 100-byte file header before its b-tree header.
     const base = pageNo === 1 ? 100 : 0;
     const type = page[base];
-    const dv = new DataView(page.buffer, page.byteOffset);
+    const dv = new DataView(page.buffer, page.byteOffset, page.byteLength);
     const cellCount = dv.getUint16(base + 3);
 
     if (type === 5) {
       const headerLen = 12;
       for (let i = 0; i < cellCount; i++) {
-        const ptr = dv.getUint16(base + headerLen + i * 2);
-        yield* this._walk(dv.getUint32(ptr));
+        let child;
+        try {
+          child = dv.getUint32(dv.getUint16(base + headerLen + i * 2));
+        } catch {
+          continue; // pointer runs off the page
+        }
+        yield* this._walk(child, seen);
       }
-      yield* this._walk(dv.getUint32(base + 8)); // rightmost child
+      yield* this._walk(dv.getUint32(base + 8), seen); // rightmost child
       return;
     }
     if (type !== 13) return; // not a table b-tree page
 
     const headerLen = 8;
     for (let i = 0; i < cellCount; i++) {
-      const ptr = dv.getUint16(base + headerLen + i * 2);
-      let p = ptr;
-      const [payloadLen, n1] = readVarint(page, p); p += n1;
-      const [rowid, n2] = readVarint(page, p); p += n2;
-      const payload = this._payload(page, p, payloadLen);
-      const [headerSize, n3] = readVarint(payload, 0);
-      const serialTypes = [];
-      let q = n3;
-      while (q < headerSize) {
-        const [t, n] = readVarint(payload, q);
-        serialTypes.push(t); q += n;
+      let row;
+      try {
+        const ptr = dv.getUint16(base + headerLen + i * 2);
+        let p = ptr;
+        const [payloadLen, n1] = readVarint(page, p); p += n1;
+        const [rowid, n2] = readVarint(page, p); p += n2;
+        const payload = this._payload(page, p, payloadLen);
+        const [headerSize, n3] = readVarint(payload, 0);
+        const serialTypes = [];
+        let q = n3;
+        while (q < headerSize && q < payload.length) {
+          const [t, n] = readVarint(payload, q);
+          serialTypes.push(t); q += n;
+        }
+        row = [rowid, decodeValues(payload, headerSize, serialTypes)];
+      } catch {
+        continue;
       }
-      yield [rowid, decodeValues(payload, headerSize, serialTypes)];
+      yield row;
     }
   }
 

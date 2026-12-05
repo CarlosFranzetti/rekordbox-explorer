@@ -14,7 +14,6 @@ node_modules
 dist
 dist-ssr
 *.local
-*.tsbuildinfo
 
 # Environment variables
 .env
@@ -40,6 +39,9 @@ dist-ssr
 
 .gemini/
 gha-creds-*.json
+
+# TypeScript incremental build cache
+*.tsbuildinfo
 
 # Agent scratch space. `.claude/worktrees/` holds full checkouts of this repo —
 # committing it would duplicate the entire tree.

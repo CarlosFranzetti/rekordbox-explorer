@@ -132,9 +132,11 @@ when the library changed, and truthful drive-write messaging everywhere. See `me
       `exportLibrary.db` too. → `main`
 - [x] **Backup safety** — health verdicts, the doubt rule for every snapshot, refusal at the
       ceiling, restore refuses a worse library. Done on `main` 2026-12-05; see the b0.9 record above.
-- [ ] **Cue-point backup archive** — copy `PIONEER/USBANLZ` into the vault so cues survive with
-      the library. Attempted, **unfinished, not merged**; nothing in `src/lib/usb/` touches
-      `USBANLZ` today. → `main`
+- [x] **Cue-point backup archive** — done on `main` (2026-12-05, b0.9), optional (`backupCues`, off):
+      `analysis.zip` in both vaults, `.DAT` whole and `.EXT` cut to `PCO2`, 128 MB cap, in
+      `backup.json` as `analysis` and not in `files`. Restore never writes cues back and recovery uses
+      the archive only when the drive's analysis gave none. **Not verified** on a real stick or real
+      analysis files with cues (synthetic only). To do: restoring cues onto the drive, if ever wanted.
 - [ ] Port the `main` hardening back to `for-later` (`fs.ts` abort-not-close, `restoreBackup`
       rollback, `isDriveReachable`, and now the OneLibrary set, format version 2,
       `findLibrariesInVaults`, and `library-health.ts` with `BackupRefusedError` /
@@ -382,8 +384,9 @@ is on screen, so next/previous follow the current sort and filter.
 - [ ] Cue-point markers on the scrubber, same source (`PCOB`/`PCO2` are read; see P3 for the
       real-file caveat).
 - [x] ~~Remember volume across sessions.~~ Done on `main` (b0.9): localStorage `rekordbox-volume`.
-- [ ] **Media keys** — `navigator.mediaSession` so the keyboard's play/next keys, the OS lock
-      screen and headphone buttons work. Not implemented; nothing in `src/` calls it. → `main`
+- [x] **Media keys** — done on `main` (2026-12-05, b0.9): `useMediaSession` (metadata, play, pause,
+      stop, next/previous, seek, position). **Not verified** with real keys or a lock screen, nor
+      whether they reach Web Audio tracks (AIFF/WAV).
 - [x] ~~**Volume / gain control.**~~ Done on `main` (b0.9): gain node for decoded audio,
       `audio.volume` for native, slider and mute in `PlayerBar` (hidden on a phone, which has
       hardware buttons), Ctrl/Cmd+↑/↓ and M.

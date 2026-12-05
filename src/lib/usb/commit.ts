@@ -240,7 +240,10 @@ async function rollback(
   warnings: string[]
 ): Promise<boolean> {
   try {
-    await restoreBackup(root, backup, { skipSafetySnapshot: true });
+    // allowWorse: this snapshot is the library exactly as it was before this
+    // write. Whatever the half-finished write left behind must not be able to
+    // veto putting it back, or a failed write would stay on the drive.
+    await restoreBackup(root, backup, { skipSafetySnapshot: true, allowWorse: true });
     return true;
   } catch (error) {
     warnings.push(

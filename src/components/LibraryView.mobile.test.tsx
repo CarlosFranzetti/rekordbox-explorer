@@ -11,9 +11,10 @@
  * reintroduce it.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, screen, cleanup, within } from '@testing-library/react';
+import { act } from 'react';
 import { LibraryView } from './LibraryView';
 import { MOBILE_BREAKPOINT } from '@/hooks/use-mobile';
+import { render, cleanup } from '@/test/render';
 import type { RekordboxDatabase, Playlist, Track } from '@/types/rekordbox';
 
 function setViewportWidth(width: number) {
@@ -77,39 +78,53 @@ const props = {
   onNavigateUp: vi.fn(),
   onLoadFileEntries: vi.fn(),
   onReset: vi.fn(),
-  onReload: vi.fn(),
 };
+
+// Scoped to the header row: these words also appear as cell values.
+const headers = (container: HTMLElement) =>
+  Array.from(container.querySelectorAll('thead th')).map((th) => th.textContent);
+
+/** What a person can actually read: the text of elements with no element children. */
+const visibleText = (container: HTMLElement) =>
+  Array.from(container.querySelectorAll('*'))
+    .filter((el) => el.children.length === 0)
+    .map((el) => el.textContent);
 
 describe('LibraryView on a phone-sized viewport', () => {
   beforeEach(() => {
+    localStorage.clear();
     // iPhone-ish width, comfortably below the 768px breakpoint.
     setViewportWidth(390);
   });
   afterEach(cleanup);
 
   it('shows the playlists without needing a menu tap', () => {
-    render(<LibraryView {...props} />);
-    expect(screen.getByText('MP3')).toBeInTheDocument();
-    expect(screen.getByText('Sifting')).toBeInTheDocument();
+    const { container } = render(<LibraryView {...props} />);
+    expect(visibleText(container)).toContain('MP3');
+    expect(visibleText(container)).toContain('Sifting');
   });
 
   it('has no hamburger — the sidebar is not hidden behind one', () => {
-    render(<LibraryView {...props} />);
-    expect(screen.queryByLabelText(/open library menu/i)).toBeNull();
+    const { container } = render(<LibraryView {...props} />);
+    const labels = Array.from(container.querySelectorAll('[aria-label]')).map((el) => el.getAttribute('aria-label'));
+    expect(labels.some((label) => /open library menu/i.test(label as string))).toBe(false);
   });
 
   it('shows the full column set, not a reduced mobile one', () => {
     const { container } = render(<LibraryView {...props} />);
-    // Scope to the header row: these words also appear as cell values.
-    const head = within(container.querySelector('thead') as HTMLElement);
-    // The three that were the entire mobile set before...
-    expect(head.getByText('Title')).toBeInTheDocument();
-    expect(head.getByText('Artist')).toBeInTheDocument();
-    expect(head.getByText('Album')).toBeInTheDocument();
-    // ...and the ones a DJ actually reaches for, which used to be dropped.
-    expect(head.getByText('BPM')).toBeInTheDocument();
-    expect(head.getByText('Genre')).toBeInTheDocument();
-    expect(head.getByText('Duration')).toBeInTheDocument();
+    expect(headers(container)).toEqual(
+      expect.arrayContaining([
+        // The three that were the entire mobile set before...
+        'Title',
+        'Artist',
+        'Album',
+        // ...and the ones a DJ actually reaches for, which used to be dropped.
+        'BPM',
+        'Key',
+        'Genre',
+        'Duration',
+      ])
+    );
   });
 
   it('shows the musical Key on a phone, which is the whole point of having it', () => {
@@ -117,22 +132,21 @@ describe('LibraryView on a phone-sized viewport', () => {
     // check it — in a booth, away from the laptop. A reduced mobile column set
     // would hide it on exactly the device it is for.
     const { container } = render(<LibraryView {...props} />);
-    const head = within(container.querySelector('thead') as HTMLElement);
-    expect(head.getByText('Key')).toBeInTheDocument();
-    expect(screen.getAllByText('8A').length).toBeGreaterThan(0);
+    expect(headers(container)).toContain('Key');
+    expect(visibleText(container)).toContain('8A');
   });
 
   it('renders the same columns on a phone as on a desktop', () => {
     const { container } = render(<LibraryView {...props} />);
-    const mobileHeaders = container.querySelectorAll('thead th').length;
+    const mobileHeaders = headers(container);
     cleanup();
 
     setViewportWidth(1440);
     const desktop = render(<LibraryView {...props} />);
-    const desktopHeaders = desktop.container.querySelectorAll('thead th').length;
+    const desktopHeaders = headers(desktop.container);
 
-    expect(mobileHeaders).toBe(desktopHeaders);
-    expect(mobileHeaders).toBeGreaterThan(3);
+    expect(mobileHeaders).toEqual(desktopHeaders);
+    expect(mobileHeaders.length).toBeGreaterThan(3);
   });
 
   it('gives columns real widths so the table scrolls instead of collapsing', () => {
@@ -143,5 +157,48 @@ describe('LibraryView on a phone-sized viewport', () => {
     const table = container.querySelector('table');
     expect(table?.className).toContain('table-fixed');
     expect(table?.style.minWidth).toBeTruthy();
+  });
+});
+
+
+describe('connecting music immediately after opening the database', () => {
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+  it('prompts before playing a track and connects on the next click', async () => {
+    const picker = vi.fn().mockResolvedValue({ name: 'USB', kind: 'directory' });
+    vi.stubGlobal('showDirectoryPicker', picker);
+    const { container } = render(<LibraryView {...props} />);
+    expect(container.querySelector('[aria-label="Connect your USB for playback"]')).not.toBeNull();
+    // The native picker needs a user gesture; rendering must not invoke it.
+    expect(picker).not.toHaveBeenCalled();
+    const button = Array.from(container.querySelectorAll('button')).find((b) => b.textContent === 'Choose USB folder')!;
+    await act(async () => { button.click(); });
+    expect(picker).toHaveBeenCalledWith({ mode: 'read' });
+    expect(container.querySelector('[aria-label="Connect your USB for playback"]')).toBeNull();
+    expect(container.querySelector('table')).not.toBeNull();
+  });
+
+  it('keeps the prompt and library when folder selection is cancelled', async () => {
+    vi.stubGlobal('showDirectoryPicker', vi.fn().mockRejectedValue(new DOMException('Cancelled', 'AbortError')));
+    const { container } = render(<LibraryView {...props} />);
+    const button = Array.from(container.querySelectorAll('button')).find((b) => b.textContent === 'Choose USB folder')!;
+    await act(async () => { button.click(); });
+    expect(container.querySelector('[aria-label="Connect your USB for playback"]')).not.toBeNull();
+    expect(container.querySelector('table')).not.toBeNull();
+  });
+
+  it('does not ask again when the whole USB was already opened', () => {
+    vi.stubGlobal('showDirectoryPicker', vi.fn());
+    const { container } = render(<LibraryView {...props} rootHandle={{ name: 'USB' } as FileSystemDirectoryHandle} />);
+    expect(container.querySelector('[aria-label="Connect your USB for playback"]')).toBeNull();
+  });
+
+  it('lets people browse without connecting music', () => {
+    vi.stubGlobal('showDirectoryPicker', vi.fn());
+    const { container } = render(<LibraryView {...props} />);
+    const button = Array.from(container.querySelectorAll('button')).find((b) => b.textContent === 'Not now')!;
+    act(() => { button.click(); });
+    expect(container.querySelector('[aria-label="Connect your USB for playback"]')).toBeNull();
+    expect(container.querySelector('table')).not.toBeNull();
   });
 });

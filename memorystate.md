@@ -1044,7 +1044,7 @@ declared later, move the declaration up rather than the dependency in.** The lis
 the problem class: `usePlayerShortcuts` keeps the latest handlers in a ref and attaches once, so
 position ticks never rebind it.
 
-**Not done.** Media keys / `navigator.mediaSession`; shuffle and repeat (neither exists in the
+**Not done.** Shuffle and repeat (media keys were done later, §1ac) (neither exists in the
 player); a user-editable keymap.
 
 **Not verified.** Checked in headless Chromium only (17 checks, production headers — `memory.md` §11).
@@ -1110,6 +1110,42 @@ Merged from `wip/keyboard-access`. Two parts:
   `defaultPrevented` and step aside.
 
 Not verified: with a real screen reader. Checked by keyboard in headless Chromium only.
+
+## 1ab. Cue-point archive in backups (`main`, 2026-12-05, b0.9)
+
+Optional (`backupCues`, default OFF; checkbox **Keep cue points and beat grids with each backup**).
+When on, a snapshot also gets `analysis.zip` in both vault folders. The spec is the header comment of
+`src/lib/usb/analysis.ts`.
+
+- **What:** every `ANLZ0000.DAT` whole (small; the file players read first), every `ANLZ0000.EXT`
+  cut to its `PCO2` cue sections (waveforms and phrases are what make it big), no `.2EX`. Stored-only
+  ZIP (`lib/zip.ts`), entries at their original paths, a first entry `RBXPLORER-ANALYSIS.json`.
+  A cut-down `.EXT` is still a valid ANLZ file, so `parseAnlz` / `mergeAnlz` read it as they read
+  the drive's. Capped at 128 MB; a bigger library is skipped with a note.
+- **Why separate from `files`:** it is recorded in `backup.json` as `analysis`, never in `files`, so
+  Restore (allow-list only) can never write it. Restore does **not** put cues back on the drive.
+- **Never fails a backup.** The library copy stands; the archive's failure reason is recorded and shown.
+- **Recovery:** `attemptRecovery` reads cues from the newest verified archive **only** when the drive's
+  own analysis files gave no cues or grids. The summary names the backup's date and says anything set
+  since is not there. The archive never overrules the drive.
+- **Automatic backups** include it only when a snapshot is taken anyway; a cue-only change does not
+  trigger one (the change test looks at the library files).
+- No new write location: still inside the two vault folders.
+
+Not verified: on a real drive, or on real ANLZ files with cues. `.EXT` handling was tested with synthetic
+files only, so `PCO2` extraction is a belief about the format, as in §1u.
+
+## 1ac. Media keys (`main`, 2026-12-05, b0.9)
+
+`src/hooks/useMediaSession.ts`, wired in `LibraryView`. The Media Session API is given metadata
+(title, artist, album, local icons), play, pause, stop, previous and next (offered only when there is
+somewhere to go), seek back and forward (10 s default), seek-to, and the position. Every call is
+feature-tested and wrapped; where the API is missing, or rejects an action name, nothing changes.
+Handlers live in a ref, so they are registered once per track, not on each position tick.
+
+Not verified: with real hardware keys or a lock screen. Whether keys reach a track played through Web
+Audio (AIFF and WAV, decoded by the app) rather than an `<audio>` element is the browser's decision.
+The handlers are registered either way.
 
 ---
 

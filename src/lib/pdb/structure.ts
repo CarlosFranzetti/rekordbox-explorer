@@ -114,32 +114,65 @@ export class PdbFormatError extends Error {
   }
 }
 
-export function readFileHeader(view: DataView): PdbFileHeader {
+export interface ReadFileHeaderOptions {
+  /**
+   * The read path for display (`rekordbox-parser.ts`): a file cut short, or a
+   * header that lists more tables than fit in its first page, is read for
+   * whatever survived instead of being refused. The write path never passes
+   * this — it must only ever patch a file whose structure is exactly as
+   * expected.
+   */
+  lenient?: boolean;
+}
+
+export function readFileHeader(view: DataView, options: ReadFileHeaderOptions = {}): PdbFileHeader {
+  const lenient = options.lenient === true;
   if (view.byteLength < FILE_HEADER_SIZE + TABLE_POINTER_SIZE) {
     throw new PdbFormatError('File too small to be a DeviceSQL database');
   }
 
   const lenPage = view.getUint32(0x04, true);
-  if (lenPage < MIN_PAGE_LEN || lenPage > MAX_PAGE_LEN || view.byteLength % lenPage !== 0) {
+  if (
+    lenPage < MIN_PAGE_LEN ||
+    lenPage > MAX_PAGE_LEN ||
+    (!lenient && view.byteLength % lenPage !== 0) ||
+    (lenient && view.byteLength < lenPage)
+  ) {
     throw new PdbFormatError(`Implausible page length: ${lenPage}`);
   }
 
-  const numTables = view.getUint32(0x08, true);
-  if (numTables === 0 || numTables > MAX_TABLES) {
+  let numTables = view.getUint32(0x08, true);
+  if (lenient) {
+    // Only as many pointers as fit in the header page can be real.
+    numTables = Math.min(numTables, Math.floor((lenPage - FILE_HEADER_SIZE) / TABLE_POINTER_SIZE));
+    if (numTables === 0) throw new PdbFormatError('Implausible table count: 0');
+  } else if (numTables === 0 || numTables > MAX_TABLES) {
     throw new PdbFormatError(`Implausible table count: ${numTables}`);
   }
   if (FILE_HEADER_SIZE + numTables * TABLE_POINTER_SIZE > view.byteLength) {
     throw new PdbFormatError('Table pointers extend past end of file');
   }
 
-  const pageCount = view.byteLength / lenPage;
+  // Whole pages only. A trailing partial page (a file cut short) is not read.
+  const pageCount = Math.floor(view.byteLength / lenPage);
   const tables: PdbTablePointer[] = [];
+  const seen = new Set<string>();
 
   for (let i = 0; i < numTables; i++) {
     const pointerOffset = FILE_HEADER_SIZE + i * TABLE_POINTER_SIZE;
     const firstPage = view.getUint32(pointerOffset + 0x08, true);
     const lastPage = view.getUint32(pointerOffset + 0x0c, true);
-    if (firstPage >= pageCount || lastPage >= pageCount) continue;
+    if (lenient) {
+      // A table listed twice would be walked twice, and a crafted header can
+      // list one a thousand times.
+      const key = `${view.getUint32(pointerOffset, true)}:${firstPage}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      // A file cut short can lose the page a table ends on; walk what is left.
+      if (firstPage >= pageCount) continue;
+    } else if (firstPage >= pageCount || lastPage >= pageCount) {
+      continue;
+    }
 
     tables.push({
       type: view.getUint32(pointerOffset, true),
@@ -195,7 +228,8 @@ export function* walkTablePages(
   header: PdbFileHeader,
   table: PdbTablePointer
 ): Generator<PdbPageHeader> {
-  const pageCount = view.byteLength / header.lenPage;
+  // Whole pages only: a trailing partial page has no row index to read.
+  const pageCount = Math.floor(view.byteLength / header.lenPage);
   const visited = new Set<number>();
   let index = table.firstPage;
 

@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { RecoveryDialog } from './RecoveryDialog';
+import { RebuildFromDriveDialog } from './RebuildFromDriveDialog';
+import { BackupsDialog } from './backup/BackupsDialog';
 import {
   ChevronDown,
   ChevronRight,
@@ -32,9 +34,10 @@ interface PlaylistSidebarProps {
   trackCount: number;
   onReset: () => void;
   settings: SettingsApi;
-  onOpenBackups: () => void;
   onOpenDevices: () => void;
   rootHandle?: FileSystemDirectoryHandle | null;
+  /** Read the drive again after a restore replaced its library files. */
+  onReloadLibrary?: () => void;
 }
 
 interface PlaylistItemProps {
@@ -112,6 +115,12 @@ function PlaylistItem({ playlist, depth, selectedId, onSelect }: PlaylistItemPro
   );
 }
 
+function countPlaylists(playlists: Playlist[]): number {
+  let n = 0;
+  for (const p of playlists) n += (p.isFolder ? 0 : 1) + countPlaylists(p.children);
+  return n;
+}
+
 function CompatibilityIndicator({ libraries }: { libraries?: LibraryPresence }) {
   if (!libraries) return null;
 
@@ -165,9 +174,9 @@ export function PlaylistSidebar({
   trackCount,
   onReset,
   settings,
-  onOpenBackups,
   onOpenDevices,
   rootHandle,
+  onReloadLibrary,
 }: PlaylistSidebarProps) {
   return (
     <div className="flex h-full w-full min-w-0 flex-col border-r border-sidebar-border bg-sidebar">
@@ -242,14 +251,22 @@ export function PlaylistSidebar({
       </ScrollArea>
 
       <div className="space-y-1 border-t border-sidebar-border p-2">
-        <button
-          type="button"
-          onClick={onOpenBackups}
-          className="flex min-h-11 w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-sidebar-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <ShieldCheck className="h-4 w-4 text-muted-foreground" />
-          <span>Backups &amp; recovery</span>
-        </button>
+        <BackupsDialog
+          root={rootHandle ?? null}
+          trackCount={trackCount}
+          playlistCount={countPlaylists(playlists)}
+          onRestored={onReloadLibrary}
+          trigger={(open) => (
+            <button
+              type="button"
+              onClick={open}
+              className="flex min-h-11 w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-sidebar-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <ShieldCheck className="h-4 w-4 text-muted-foreground" />
+              <span>Backups</span>
+            </button>
+          )}
+        />
         <button
           type="button"
           onClick={onOpenDevices}
@@ -260,8 +277,9 @@ export function PlaylistSidebar({
         </button>
 
         <div className="flex items-center gap-2 pt-1">
-          <SettingsPanel settings={settings} />
+          <SettingsPanel settings={settings} rootHandle={rootHandle ?? null} />
           <RecoveryDialog root={rootHandle ?? null} />
+          <RebuildFromDriveDialog root={rootHandle ?? null} />
           <CompatibilityIndicator libraries={libraries} />
         </div>
       </div>

@@ -88,3 +88,19 @@ describe('an .m4a that fails although the browser plays AAC', () => {
     expect(message).toContain('if this is AAC');
   });
 });
+
+describe('a file that fails in a format the browser does play', () => {
+  // An empty or corrupt .mp3 used to be told "the track itself is fine and
+  // will play on a CDJ". It is not fine, and it will not.
+  it('is called damaged, not unsupported', () => {
+    const message = unsupportedMessage({ extension: 'mp3', label: 'MP3', playback: 'native' });
+    expect(message).toMatch(/damaged|cut short/);
+    expect(message).not.toMatch(/track itself is fine/);
+    expect(message).toMatch(/may not play on a player/);
+  });
+
+  it('keeps the reassurance for a format the browser really cannot play', () => {
+    const message = unsupportedMessage({ extension: 'wma', label: 'WMA', playback: 'unsupported' });
+    expect(message).toMatch(/track itself is fine/);
+  });
+});

@@ -20,8 +20,20 @@ function makePdb(actualPages: number, declaredPages: number, blankFrom = Infinit
   view.setUint32(0x08, 20, true); // num_tables
   view.setUint32(0x0c, declaredPages, true); // next_unused_page
   view.setUint32(0x14, 7839, true); // sequence
+  // A table list like a real file's: the last table ends on the last page the
+  // header's author believed in, and every page names the next, so the chain
+  // can be followed. (An earlier version of these fixtures had no table list,
+  // and so encoded the mistake a real export later exposed: measuring the file
+  // against next_unused_page, which counts pages rekordbox has only reserved.)
+  for (let t = 0; t < 20; t++) {
+    view.setUint32(0x1c + t * 16 + 8, 1, true); // first_page
+    view.setUint32(0x1c + t * 16 + 12, Math.max(1, declaredPages - 1), true); // last_page
+  }
+  for (let p = 1; p < Math.min(actualPages, blankFrom); p++) view.setUint32(p * PAGE + 12, p + 1, true); // next_page
   // Give every non-blank page a byte so it is not counted as unwritten.
   for (let p = 0; p < Math.min(actualPages, blankFrom); p++) bytes[p * PAGE + 0x30] = 0xaa;
+  // Every written page names its own position, as real pages do.
+  for (let p = 1; p < Math.min(actualPages, blankFrom); p++) view.setUint32(p * PAGE + 4, p, true);
   return bytes;
 }
 
