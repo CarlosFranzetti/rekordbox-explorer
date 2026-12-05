@@ -25,6 +25,7 @@ import { DonateSection } from '@/components/DonateSection';
 import { isDirectoryInputSupported } from '@/lib/virtual-fs';
 import { AUDIO_ACCEPT } from '@/lib/audio/loose';
 import { picksAreCopied } from '@/lib/device';
+import { useSettings } from '@/hooks/useSettings';
 import { RelocateXmlDialog } from '@/components/RelocateXmlDialog';
 import { RecoveryDialog } from '@/components/RecoveryDialog';
 import { RebuildFromDriveDialog } from '@/components/RebuildFromDriveDialog';
@@ -163,6 +164,9 @@ function StateMessage({ tone, title, children }: { tone: 'warning' | 'destructiv
 }
 
 export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onSelectFile, fileInputRef, onFileInput, folderInputRef, onFolderInput, onBrowseFolder, onBrowseCurrentFolder, browseFilesInputRef, onBrowseFilesInput, rootHandle, onReloadLibrary, onBrowseWholeFolder, picking, onStopWaiting }: LandingScreenProps) {
+  // Applies the chosen theme here too. Until now only the library view did,
+  // so a fresh visit always opened in the dark theme whatever had been chosen.
+  useSettings();
   const supportsFileSystemAccess = isFileSystemAccessSupported();
   // Firefox and desktop Safari: no directory picker, but a directory input.
   const canPickFolder = !supportsFileSystemAccess && isDirectoryInputSupported() && !!folderInputRef;
@@ -318,7 +322,7 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
           tone={canOpenFolder ? 'standard' : 'primary'}
           icon={<FileUp />}
           title="Open export.pdb"
-          description={<>The library file on its own: <DrivePath parts={['PIONEER', 'rekordbox', 'export.pdb']} /></>}
+          description={<>Just the library: <DrivePath parts={['PIONEER', 'rekordbox', 'export.pdb']} /></>}
           onClick={onSelectFile}
         />
       );
@@ -330,7 +334,11 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
           tone={canOpenFolder || onSelectFile ? 'standard' : 'primary'}
           icon={<Music />}
           title="Play music"
-          description="Pick a folder of tracks and listen. No rekordbox needed."
+          description={
+            canOpenFolder
+              ? 'Pick a folder of tracks and listen. No rekordbox needed.'
+              : 'Pick a few tracks and listen. No rekordbox needed.'
+          }
           onClick={onBrowseFolder}
         />
       );
@@ -536,7 +544,10 @@ export function LandingScreen({ status, onSelectFolder, onFullScan, onReset, onS
               Report a problem or ask for a feature
             </a>
           </p>
-          <DonateSection />
+          {/* One rule above the footer is enough; DonateSection brings its own. */}
+          <div className="[&_[data-orientation=horizontal]]:hidden">
+            <DonateSection />
+          </div>
         </footer>
       </main>
     </div>

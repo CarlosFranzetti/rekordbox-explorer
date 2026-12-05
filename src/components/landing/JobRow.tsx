@@ -116,8 +116,8 @@ export function DrivePath({ parts }: { parts: string[] }) {
     <span className="font-mono text-[0.85em]">
       {parts.map((p, i) => (
         <Fragment key={p}>
-          {i > 0 && ' → '}
-          <span className="whitespace-nowrap">{p}</span>
+          {i > 0 && ' '}
+          <span className="whitespace-nowrap">{i > 0 ? `→ ${p}` : p}</span>
         </Fragment>
       ))}
     </span>
