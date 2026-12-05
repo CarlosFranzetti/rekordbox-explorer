@@ -147,6 +147,33 @@ describe('rescueDrive', () => {
     expect(r.verdict.playlists).toEqual({ kind: 'all', n: 1 });
   });
 
+  it('names pieces a disk check left, and set lists from other DJ software, in everyday words', async () => {
+    const fs = new MemoryFileSystem();
+    const assessment = { health: 'damaged' as const, completeness: 0, pagesPresent: 1, pagesExpected: 0, pagesBlank: 0, summary: 'Pieces.', detail: [] };
+    const pl = (id: number) => ({ id, name: `P${id}`, parentId: null, isFolder: false, children: [], trackIds: [1] });
+    const source = {
+      kind: 'leftover' as const,
+      label: 'pieces left in FOUND.000',
+      path: 'FOUND.000/FILE0000.CHK',
+      bytes: 10,
+      assessment,
+      sidecarNotes: [],
+      // attemptRecovery added two set lists to the library, not to the source's count.
+      library: { tracks: [track(1, '/Contents/x.mp3')], playlists: [pl(1), pl(2), pl(3)] },
+      trackCount: 1,
+      playlistCount: 1,
+    };
+    const r = await rescueDrive(fs.root, {
+      readTags: tags,
+      routes: { attemptRecovery: async () => ({ sources: [source], best: source, recovered: true, summary: 'S.', advice: [] }) },
+    });
+    expect(r.verdict.from).toBe(
+      'From pieces of your library that a disk check or repair tool left on the drive, plus 2 playlists found as set lists other DJ software left on the drive.'
+    );
+    expect(r.verdict.playlists).toEqual({ kind: 'all', n: 3 });
+    expect(r.verdict.from).not.toMatch(/FOUND|pdb|XML|OneLibrary|Engine/);
+  });
+
   it('stops when aborted, before and during', async () => {
     const fs = new MemoryFileSystem();
     fs.seed(DB, real);

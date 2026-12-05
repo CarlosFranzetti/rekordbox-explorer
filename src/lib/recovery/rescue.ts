@@ -186,6 +186,8 @@ export function describeOrigin(source: Pick<RecoverySource, 'kind' | 'label' | '
       return 'a copy of your library made by other DJ software, which was still on the drive';
     case 'backup':
       return /^backup made by this app/i.test(source.label) ? `a ${source.label}` : 'a backup this app made on this drive';
+    case 'leftover':
+      return 'pieces of your library that a disk check or repair tool left on the drive';
     default:
       return 'an older copy of your library that was still on the drive';
   }
@@ -357,6 +359,12 @@ export async function rescueDrive(root: FileSystemDirectoryHandle, options: Resc
   if (!library) from = 'Nothing usable was found on the drive.';
   else if (bestLibrary) {
     from = `From ${describeOrigin(best!)}`;
+    // Set lists other DJ software left on the stick are added by attemptRecovery
+    // to the library but not to the source's own playlist count.
+    const fromSetLists = Math.max(0, bestPlaylists - (best!.playlistCount ?? bestPlaylists));
+    if (fromSetLists > 0) {
+      from += `, plus ${fromSetLists} playlist${fromSetLists === 1 ? '' : 's'} found as set lists other DJ software left on the drive`;
+    }
     if (merged.addedFromMusic > 0) {
       from += `, plus ${merged.addedFromMusic} track${merged.addedFromMusic === 1 ? '' : 's'} read from the music files themselves`;
     }
