@@ -136,26 +136,166 @@ export const TrackTable = memo(function TrackTable({ tracks, sortColumn, sortDir
     if (measured > 8) setRowHeight((h) => (Math.abs(h - measured) < 0.5 ? h : measured));
   }, []);
 
+  // ---- Keyboard ----------------------------------------------------------
+  // One row is in the tab order (roving tabindex): the one last focused, else
+  // the one playing, else the first. Tab enters the table once and leaves it
+  // once, whatever the length. Arrow keys, Page Up/Down, Home and End move
+  // focus; Enter and Space play. Rows far from the screen are not drawn, so a
+  // move first scrolls the target into the window, and the focus lands in an
+  // effect once the row exists (`pendingFocus`).
+  const [focusIdx, setFocusIdx] = useState<number | null>(null);
+  const pendingFocus = useRef<number | null>(null);
+  const atBottomRef = useRef(false);
+  const viewportRef = useRef(viewport);
+  viewportRef.current = viewport;
+  const rowHeightRef = useRef(rowHeight);
+  rowHeightRef.current = rowHeight;
+
+  const playingIdx = useMemo(
+    () => (nowPlayingId == null ? -1 : tracks.findIndex((t) => t.id === nowPlayingId)),
+    [tracks, nowPlayingId]
+  );
+
+  /** Scroll so the row at `index` is on screen; returns the new scrollTop. */
+  const scrollRowIntoView = useCallback((index: number): number | null => {
+    const el = scrollRef.current;
+    if (!el) return null;
+    const rh = rowHeightRef.current;
+    const height = el.clientHeight || viewportRef.current.height;
+    // The header is sticky: rows scroll under it, so it is not room for a row.
+    const headerH = el.querySelector<HTMLElement>('thead')?.offsetHeight || 40;
+    const rowTop = headerH + index * rh;
+    const rowBottom = rowTop + rh;
+    const top = el.scrollTop || viewportRef.current.top;
+    let next = top;
+    if (rowTop < top + headerH) next = rowTop - headerH;
+    else if (rowBottom > top + height) next = rowBottom - height;
+    next = Math.max(0, next);
+    if (next !== top) {
+      el.scrollTop = next;
+      setViewport((v) => (v.top === next && v.height === height ? v : { top: next, height }));
+    }
+    return next;
+  }, []);
+
+  const onResize = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    // The player bar appearing shrinks this box. A list that was scrolled to
+    // its end must stay at its end, and the row being worked on must stay in
+    // view, or the last song sits hidden until the next scroll.
+    if (atBottomRef.current) {
+      el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight);
+    } else {
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && el.contains(active) && active.dataset.index) {
+        scrollRowIntoView(Number(active.dataset.index));
+      }
+    }
+  }, [scrollRowIntoView]);
+
+  const handleScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 2;
+    if (windowed) measure();
+  }, [windowed, measure]);
+
   useEffect(() => {
-    if (!windowed) return;
-    measure();
+    if (windowed) measure();
     const el = scrollRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(() => {
+      onResize();
+      if (windowed) measure();
+    });
     observer.observe(el);
     return () => observer.disconnect();
-  }, [windowed, measure, tracks]);
+  }, [windowed, measure, onResize, tracks]);
 
   // A new list (another playlist, a search) starts from its top.
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
+    atBottomRef.current = false;
+    pendingFocus.current = null;
+    setFocusIdx(null);
   }, [tracks]);
+
+  // Focus a row that has just been scrolled into the window.
+  useEffect(() => {
+    const index = pendingFocus.current;
+    if (index == null) return;
+    if (index >= tracks.length) {
+      pendingFocus.current = null;
+      return;
+    }
+    const row = scrollRef.current?.querySelector<HTMLElement>(`tbody tr[data-index="${index}"]`);
+    if (row) {
+      pendingFocus.current = null;
+      row.focus({ preventScroll: true });
+    }
+  });
+
+  const moveFocus = useCallback(
+    (index: number) => {
+      pendingFocus.current = index;
+      setFocusIdx(index);
+      scrollRowIntoView(index);
+    },
+    [scrollRowIntoView]
+  );
+
+  const handleRowFocus = useCallback((e: React.FocusEvent<HTMLTableSectionElement>) => {
+    const row = (e.target as HTMLElement).closest<HTMLElement>('tr[data-index]');
+    if (!row) return;
+    const index = Number(row.dataset.index);
+    setFocusIdx((current) => (current === index ? current : index));
+  }, []);
+
+  const handleRowKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLTableSectionElement>) => {
+      const row = e.target as HTMLElement;
+      // Only the row itself: a key typed in something inside it is not ours.
+      if (!row.dataset?.index || e.altKey || e.ctrlKey || e.metaKey) return;
+      const index = Number(row.dataset.index);
+      const count = tracks.length;
+      const el = scrollRef.current;
+      const height = (el?.clientHeight || viewportRef.current.height) - 40;
+      const page = Math.max(1, Math.floor(height / rowHeightRef.current) - 1);
+      let target: number | null = null;
+      switch (e.key) {
+        case 'ArrowDown': target = Math.min(count - 1, index + 1); break;
+        case 'ArrowUp': target = Math.max(0, index - 1); break;
+        case 'PageDown': target = Math.min(count - 1, index + page); break;
+        case 'PageUp': target = Math.max(0, index - page); break;
+        case 'Home': target = 0; break;
+        case 'End': target = count - 1; break;
+        case 'Enter':
+        case ' ':
+          e.preventDefault();
+          if (onPlay && tracks[index]) onPlay(tracks[index]);
+          return;
+        default: return;
+      }
+      e.preventDefault();
+      if (target !== index) moveFocus(target);
+    },
+    [tracks, onPlay, moveFocus]
+  );
 
   const first = windowed ? Math.max(0, Math.floor(viewport.top / rowHeight) - WINDOW_OVERSCAN) : 0;
   const last = windowed
     ? Math.min(tracks.length, Math.ceil((viewport.top + viewport.height) / rowHeight) + WINDOW_OVERSCAN)
     : tracks.length;
   const visibleTracks = windowed ? tracks.slice(first, last) : tracks;
+
+  // The row Tab lands on. If it has scrolled out of the drawn window, the first
+  // row on screen stands in, so the table is never without a tab stop.
+  const wanted = Math.min(tracks.length - 1, focusIdx ?? (playingIdx >= 0 ? playingIdx : 0));
+  const tabStop =
+    wanted >= first && wanted < last
+      ? wanted
+      : Math.min(last - 1, Math.max(first, Math.ceil(viewport.top / rowHeight)));
 
   // Load widths from localStorage on mount, fallback to defaults. The defaults
   // sit underneath so a column added after the widths were saved still has one.
@@ -286,7 +426,7 @@ export const TrackTable = memo(function TrackTable({ tracks, sortColumn, sortDir
   );
 
   return (
-    <div ref={scrollRef} onScroll={windowed ? measure : undefined} className="h-full overflow-auto">
+    <div ref={scrollRef} onScroll={handleScroll} className="h-full overflow-auto">
       <table
         aria-rowcount={tracks.length + 1}
         className="w-full caption-bottom text-sm table-fixed"
@@ -308,7 +448,16 @@ export const TrackTable = memo(function TrackTable({ tracks, sortColumn, sortDir
                 onDragStart={(e) => !isMobile && handleDragStart(e, col.key)}
                 onDragOver={(e) => !isMobile && handleDragOver(e, col.key)}
                 onDrop={(e) => !isMobile && handleDrop(e, col.key)}
-                className={`relative h-10 cursor-pointer select-none border-none bg-primary text-primary-foreground hover:bg-primary/90 ${
+                // Keyboard: the header itself takes focus, Enter or Space sorts.
+                // (Not a button inside it: that would fight drag-to-reorder.)
+                tabIndex={0}
+                aria-sort={sortColumn === col.key ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
+                onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
+                  e.preventDefault();
+                  onSort(col.key);
+                }}
+                className={`relative h-10 cursor-pointer select-none border-none bg-primary text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-foreground ${
                   draggedColumn === col.key ? 'opacity-50' : ''
                 }`}
                 style={{ width: columnWidths[col.key] ?? col.defaultWidth }}
@@ -338,7 +487,7 @@ export const TrackTable = memo(function TrackTable({ tracks, sortColumn, sortDir
           </TableRow>
         </TableHeader>
 
-        <TableBody>
+        <TableBody onKeyDown={handleRowKeyDown} onFocus={handleRowFocus}>
           {first > 0 && (
             <tr aria-hidden="true" style={{ height: first * rowHeight }}>
               <td colSpan={activeColumns.length} />
@@ -348,6 +497,8 @@ export const TrackTable = memo(function TrackTable({ tracks, sortColumn, sortDir
             <TableRow
               key={track.id || first + offset}
               data-row
+              data-index={first + offset}
+              tabIndex={first + offset === tabStop ? 0 : -1}
               aria-rowindex={first + offset + 2}
               onDoubleClick={() => onPlay?.(track)}
               // Double-click on a pointer, single tap on touch: a single click
@@ -355,7 +506,7 @@ export const TrackTable = memo(function TrackTable({ tracks, sortColumn, sortDir
               // a gesture phones offer.
               onClick={() => { if (isMobile) onPlay?.(track); }}
               aria-current={nowPlayingId === track.id ? 'true' : undefined}
-              className={`border-border transition-colors hover:bg-row-hover ${
+              className={`border-border outline-none transition-colors hover:bg-row-hover focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${
                 onPlay ? 'cursor-pointer' : ''
               } ${nowPlayingId === track.id ? 'bg-primary/10 text-primary' : ''}`}
               style={isMobile ? undefined : { fontSize: 'var(--table-font-size)' }}
