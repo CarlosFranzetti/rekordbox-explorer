@@ -17,7 +17,7 @@ describe('recovery from a backup this app made', () => {
   it('finds the backup when the live library has been wiped, and says how to put it back', async () => {
     const fs = new MemoryFileSystem();
     fs.seed(DB, real);
-    const made = await createBackup(fs.root, { reason: 'manual', trackCount: 6, playlistCount: 2 });
+    const made = await createBackup(fs.root, { reason: 'manual' });
     expect(made.verifiedVaults.length).toBeGreaterThan(0);
 
     // The drive is pulled mid-write: the live file is left as blank pages.
