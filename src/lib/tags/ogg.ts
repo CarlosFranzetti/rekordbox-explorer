@@ -1,7 +1,7 @@
 /**
  * Ogg Vorbis / Opus. Page 1 holds the identification header, the following
  * packet the comments. Duration is the last page's granule position, found in
- * the final 16 KB; if no complete page header is there it is left undefined.
+ * the final few KB; if no complete page header is there it is left undefined.
  */
 import { be32, le32, le64 } from './bin';
 import { MAX_TAG_BYTES, Source } from './io';
@@ -9,7 +9,8 @@ import { parseVorbisComments } from './vorbis';
 import type { Fields } from './types';
 
 const MAX_PAGES = 32;
-const TAIL_BYTES = 16 * 1024;
+const TAIL_SMALL = 4 * 1024;
+const TAIL_LARGE = 24 * 1024;
 
 export function looksLikeOgg(head: Uint8Array): boolean {
   return head.length >= 4 && head[0] === 0x4f && head[1] === 0x67 && head[2] === 0x67 && head[3] === 0x53;
@@ -108,16 +109,19 @@ export async function readOgg(src: Source, out: Fields): Promise<void> {
   }
 
   // Last page: find the final "OggS" in the tail and read its granule position.
+  // Pages are mostly a few KB, so try a small tail first and widen once.
   if (src.size > first.next) {
-    const from = Math.max(0, src.size - TAIL_BYTES);
-    const tail = await src.read(from, src.size);
     let granule = -1;
-    for (let i = tail.length - 27; i >= 0; i--) {
-      if (tail[i] === 0x4f && tail[i + 1] === 0x67 && tail[i + 2] === 0x67 && tail[i + 3] === 0x53 && tail[i + 4] === 0) {
-        // 0xFFFFFFFF in both halves means "no granule position on this page".
-        if (be32(tail, i + 6) !== 0xffffffff || be32(tail, i + 10) !== 0xffffffff) granule = le64(tail, i + 6);
-        break;
+    for (const tailBytes of [TAIL_SMALL, TAIL_LARGE]) {
+      const tail = await src.read(Math.max(0, src.size - tailBytes), src.size);
+      for (let i = tail.length - 27; i >= 0; i--) {
+        if (tail[i] === 0x4f && tail[i + 1] === 0x67 && tail[i + 2] === 0x67 && tail[i + 3] === 0x53 && tail[i + 4] === 0) {
+          // 0xFFFFFFFF in both halves means "no granule position on this page".
+          if (be32(tail, i + 6) !== 0xffffffff || be32(tail, i + 10) !== 0xffffffff) granule = le64(tail, i + 6);
+          break;
+        }
       }
+      if (granule > 0 || tailBytes >= src.size) break;
     }
     if (granule > 0 && granuleRate > 0) {
       out.durationSeconds = Math.max(0, granule - preSkip) / granuleRate;

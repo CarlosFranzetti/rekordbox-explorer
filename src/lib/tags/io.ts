@@ -11,6 +11,7 @@ export const MAX_TAG_BYTES = 1024 * 1024;
 /** Hard ceiling on everything fetched for one file. */
 const MAX_TOTAL_BYTES = 8 * 1024 * 1024;
 const DEFAULT_WINDOW = 8 * 1024;
+const SMALL_FILE = 16 * 1024;
 
 /**
  * Read a byte range. FileReader rather than `Blob.arrayBuffer()`: older Safari
@@ -42,6 +43,8 @@ export class Source {
   /** The first window is kept: sniffing and the tag reader both want the start of the file. */
   private headWin: { start: number; bytes: Uint8Array } | null = null;
   private budgetWarned = false;
+  /** Whole-file cache for tiny files, so re-reading a few hundred bytes never counts twice. */
+  private whole: Uint8Array | null = null;
 
   constructor(private readonly blob: Blob) {
     this.size = Number.isFinite(blob.size) ? blob.size : 0;
@@ -59,6 +62,14 @@ export class Source {
     const s = Math.max(0, Math.min(Math.floor(start), this.size));
     const e = Math.max(s, Math.min(Math.floor(end), this.size));
     if (!(e > s)) return new Uint8Array(0);
+    if (this.size <= SMALL_FILE) {
+      if (!this.whole) this.whole = await this.fetch(0, this.size);
+      return this.whole.slice(s, Math.min(e, this.whole.length));
+    }
+    return this.fetch(s, e);
+  }
+
+  private async fetch(s: number, e: number): Promise<Uint8Array> {
     if (this.bytesRead + (e - s) > MAX_TOTAL_BYTES) {
       if (!this.budgetWarned) this.warn('Stopped reading: this file needed more than 8 MB of metadata.');
       this.budgetWarned = true;

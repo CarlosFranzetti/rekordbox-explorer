@@ -69,7 +69,7 @@ export function findTerminator(b: Uint8Array, enc: number, from = 0): number {
 export function cleanText(s: string | undefined): string | undefined {
   if (s === undefined) return undefined;
   // eslint-disable-next-line no-control-regex
-  const out = s.replace(/[\u0000﻿]/g, '').replace(/\s+$/, '');
+  const out = s.replace(/[\u0000\uFEFF]/g, '').replace(/\s+$/, '');
   return out.length > 0 ? out : undefined;
 }
 

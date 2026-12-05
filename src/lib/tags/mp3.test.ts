@@ -185,7 +185,8 @@ describe('MP3 / ID3v2', () => {
   });
 
   it('handles a tag cut off mid-frame', async () => {
-    const full = cat(...id3Tag(3, [id3Frame(3, 'TIT2', textFrameBody(0, 'Whole')), id3Frame(3, 'TPE1', textFrameBody(0, 'Truncated artist'))]));
+    const parts = id3Tag(3, [id3Frame(3, 'TIT2', textFrameBody(0, 'Whole')), id3Frame(3, 'TPE1', textFrameBody(0, 'Truncated artist'))]);
+    const full = cat(...(parts.filter((p) => !(p instanceof Zeros)) as Uint8Array[]));
     const tags = await readTags(blobOf(full.subarray(0, full.length - 8)));
     expect(tags.title).toBe('Whole');
     expect(tags.artist).toBeUndefined();

@@ -24,11 +24,11 @@ describe('text helpers', () => {
 
   it('strips NULs, byte order marks and trailing whitespace only', () => {
     expect(cleanText('Ab\u0000 \n')).toBe('Ab');
-    expect(cleanText('﻿x')).toBe('x');
+    expect(cleanText('\uFEFFx')).toBe('x');
     expect(cleanText(' \u0000 ')).toBeUndefined();
     // Unicode normalisation is left alone: composed and decomposed stay different.
-    expect(cleanText('é')).toBe('é');
-    expect(cleanText('é')).toBe('é');
+    expect(cleanText('e\u0301')).toBe('e\u0301');
+    expect(cleanText('\u00e9')).toBe('\u00e9');
   });
 
   it('decodes UTF-16 in both byte orders, with and without a mark', () => {
