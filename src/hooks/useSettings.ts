@@ -18,6 +18,11 @@ export interface Settings {
   backupLimit: number;
   /** The person said "not now" to the first-run offer in the Backups window. */
   backupOfferDismissed: boolean;
+  /**
+   * Keep cue points and beat grids with each backup. OFF by default: it reads
+   * every analysis file on the drive, which is slow on a big stick.
+   */
+  backupCues: boolean;
 }
 
 const DEFAULT_SETTINGS: Settings = {
@@ -27,6 +32,7 @@ const DEFAULT_SETTINGS: Settings = {
   autoBackup: false,
   backupLimit: DEFAULT_BACKUP_LIMIT,
   backupOfferDismissed: false,
+  backupCues: false,
 };
 
 function sanitize(raw: Partial<Settings>): Settings {
@@ -36,6 +42,7 @@ function sanitize(raw: Partial<Settings>): Settings {
     ...merged,
     autoBackup: merged.autoBackup === true,
     backupOfferDismissed: merged.backupOfferDismissed === true,
+    backupCues: merged.backupCues === true,
     backupLimit: Number.isFinite(limit)
       ? Math.min(Math.max(Math.round(limit), MIN_BACKUP_LIMIT), MAX_BACKUP_LIMIT)
       : DEFAULT_BACKUP_LIMIT,
@@ -124,6 +131,10 @@ export function useSettings() {
     update((prev) => ({ ...prev, autoBackup }));
   }, []);
 
+  const setBackupCues = useCallback((backupCues: boolean) => {
+    update((prev) => ({ ...prev, backupCues }));
+  }, []);
+
   const setBackupLimit = useCallback((backupLimit: number) => {
     update((prev) => ({ ...prev, backupLimit }));
   }, []);
@@ -139,11 +150,13 @@ export function useSettings() {
     autoBackup: settings.autoBackup,
     backupLimit: settings.backupLimit,
     backupOfferDismissed: settings.backupOfferDismissed,
+    backupCues: settings.backupCues,
     setColorScheme,
     setFontSize,
     toggleColumnVisibility,
     setAutoBackup,
     setBackupLimit,
+    setBackupCues,
     dismissBackupOffer,
   };
 }

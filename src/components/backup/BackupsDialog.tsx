@@ -49,6 +49,7 @@ import {
   verifyBackup,
   type BackupHealth,
   type CreateBackupResult,
+  type AnalysisRecord,
   type StoredBackup,
 } from '@/lib/usb/backup';
 import {
@@ -139,7 +140,15 @@ interface BackupsDialogProps {
 }
 
 const when = (iso: string) => new Date(iso).toLocaleString();
-const totalSize = (set: StoredBackup) => set.files.reduce((sum, f) => sum + f.size, 0);
+const totalSize = (set: StoredBackup) =>
+  set.files.reduce((sum, f) => sum + f.size, 0) + (set.analysis?.captured ? (set.analysis.size ?? 0) : 0);
+
+/** What happened to the cue points, said after a backup. Silence would read as "kept". */
+function cueSentence(analysis: AnalysisRecord | undefined): string {
+  if (!analysis) return '';
+  if (!analysis.captured) return ` Cue points and beat grids were NOT kept: ${analysis.reason ?? 'no reason was recorded.'}`;
+  return ` Cue points and beat grids for ${analysis.tracks ?? 0} analysed ${analysis.tracks === 1 ? 'track' : 'tracks'} were kept with it.`;
+}
 
 /** What a restore will and will not do to the two libraries, said before the button. */
 function RestoreScope({ set }: { set: StoredBackup }) {
@@ -201,8 +210,9 @@ export function BackupsDialog({
   const [verdicts, setVerdicts] = useState<Record<string, LibraryVerdict | null>>({});
   const [confirmDelete, setConfirmDelete] = useState<StoredBackup | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [cueProgress, setCueProgress] = useState<string | null>(null);
   const { toast } = useToast();
-  const { autoBackup, setAutoBackup, backupLimit, setBackupLimit, backupOfferDismissed, dismissBackupOffer } =
+  const { autoBackup, setAutoBackup, backupLimit, setBackupLimit, backupOfferDismissed, dismissBackupOffer, backupCues, setBackupCues } =
     useSettings();
 
   const canWrite = useMemo(() => canWriteToDirectory(root), [root]);
@@ -295,11 +305,18 @@ export function BackupsDialog({
         reason: 'manual',
         limit: backupLimit,
         stats: { tracks: trackCount, playlists: playlistCount },
-      });
+        analysis: backupCues,
+        onAnalysisProgress: (p) =>
+          setCueProgress(
+            p.phase === 'reading'
+              ? `Reading cue points and beat grids: ${p.done} of ${p.total} files`
+              : `Looking for analysis files: ${p.done} found`
+          ),
+      }).finally(() => setCueProgress(null));
       const copies =
-        result.verifiedVaults.length === 2
+        (result.verifiedVaults.length === 2
           ? 'Two copies were written to the drive and read back to prove they match.'
-          : `Only one copy could be verified. ${result.warnings.join(' ')}`;
+          : `Only one copy could be verified. ${result.warnings.join(' ')}`) + cueSentence(result.analysis);
       if (result.doubt) {
         // Saved, because a copy of a damaged file can still be evidence and
         // it was asked for - but never at the cost of a good one.
@@ -606,6 +623,12 @@ export function BackupsDialog({
           </div>
         )}
 
+        {cueProgress && (
+          <p className="mt-3 text-xs text-muted-foreground" role="status" aria-live="polite">
+            {cueProgress}
+          </p>
+        )}
+
         {/* Actions */}
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <Button
@@ -667,6 +690,23 @@ export function BackupsDialog({
               <span className="block text-xs text-muted-foreground">
                 Only if the library changed since the last backup. Works in Chrome and Edge on a
                 computer.
+              </span>
+            </label>
+          </div>
+          <div className="flex items-start gap-2">
+            <Checkbox
+              id="backup-cues"
+              checked={backupCues}
+              disabled={!canWrite}
+              onCheckedChange={(next) => setBackupCues(next === true)}
+              className="mt-0.5"
+            />
+            <label htmlFor="backup-cues" className="leading-snug">
+              Keep cue points and beat grids with each backup
+              <span className="block text-xs text-muted-foreground">
+                Reads every analysis file on the drive, so a backup takes longer on a big stick.
+                Waveforms are not kept. Restore does not put these back on the drive; recovery reads
+                them when the drive's own analysis files are gone.
               </span>
             </label>
           </div>
@@ -923,6 +963,14 @@ export function BackupsDialog({
                         {held.newer && (
                           <li className="rounded border border-border px-1.5 py-0.5 text-xs text-foreground">
                             {NEWER_PLAYERS_LABEL}
+                          </li>
+                        )}
+                        {set.analysis?.captured && (
+                          <li
+                            className="rounded border border-border px-1.5 py-0.5 text-xs text-foreground"
+                            title="Kept so they can be read back during recovery. Restore does not put them on the drive."
+                          >
+                            Cue points and beat grids ({set.analysis.tracks ?? 0} tracks)
                           </li>
                         )}
                       </>

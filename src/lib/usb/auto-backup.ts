@@ -62,6 +62,8 @@ export interface AutoBackupInput {
   trackCount: number;
   playlistCount: number;
   limit?: number;
+  /** Also keep cue points and beat grids, when a snapshot is taken at all. */
+  analysis?: boolean;
 }
 
 interface LiveFile {
@@ -173,6 +175,7 @@ export async function runAutoBackup(input: AutoBackupInput): Promise<AutoBackupO
       stats: { tracks: trackCount, playlists: playlistCount },
       limit,
       prune: doubt === null,
+      analysis: input.analysis === true,
     });
     return {
       kind: 'created',

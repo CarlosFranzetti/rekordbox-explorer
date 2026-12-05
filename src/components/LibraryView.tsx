@@ -7,6 +7,7 @@ import { useAudition } from '@/hooks/useAudition';
 import { FileBrowser } from './FileBrowser';
 import { tracksFromFolder } from '@/lib/audio/folder-tracks';
 import { picksAreCopied } from '@/lib/device';
+import { useMediaSession } from '@/hooks/useMediaSession';
 import { usePlayerShortcuts } from '@/hooks/usePlayerShortcuts';
 import { ShortcutsHelp } from './ShortcutsHelp';
 import { SearchBar } from './SearchBar';
@@ -187,6 +188,20 @@ export function LibraryView({
       setReveal((r) => ({ id: playingId, n: (r?.n ?? 0) + 1 }));
     },
     help: () => setShowShortcuts(true),
+  });
+  // The same transport, for media keys, headsets and the lock screen.
+  useMediaSession({
+    track: audition.track,
+    playing: audition.playing,
+    position: audition.position,
+    duration: audition.duration,
+    hasNext: audition.hasNext,
+    hasPrevious: audition.hasPrevious,
+    onToggle: () => void audition.toggle(),
+    onNext: audition.next,
+    onPrevious: audition.previous,
+    onSeek: audition.seek,
+    onStop: audition.stop,
   });
   const [musicPromptDismissed, setMusicPromptDismissed] = useState(false);
   const needsMusicFolder = canConnectFolder && !rootHandle && !musicFolder &&

@@ -65,6 +65,14 @@ import {
   type RestoreComparison,
 } from './library-health';
 
+import {
+  ANALYSIS_ARCHIVE_NAME,
+  collectAnalysis,
+  readStoredZip,
+  type AnalysisProgress,
+} from './analysis';
+import { createVirtualRoot } from '@/lib/virtual-fs';
+
 export const DATABASE_DIR = ['PIONEER', 'rekordbox'];
 
 /** The library for older players. */
@@ -133,6 +141,48 @@ export interface BackupFileRecord {
   sha256: string;
 }
 
+/**
+ * What happened to the cue-point archive of one snapshot. Absent when nobody
+ * asked for one, and from every snapshot made before it existed.
+ */
+export interface AnalysisRecord {
+  captured: boolean;
+  /** Why nothing was kept, in words for the person. Set when `captured` is false. */
+  reason?: string;
+  /** Set when `captured`: always `analysis.zip`. */
+  file?: string;
+  size?: number;
+  sha256?: string;
+  /** Tracks whose beat grid (ANLZ0000.DAT) is in the archive. */
+  tracks?: number;
+  /** Cue sections (PCO2) kept from the .EXT files. */
+  cueSections?: number;
+}
+
+/** Keep only a well-formed `analysis` record; a malformed one is dropped, not fatal. */
+function cleanAnalysis(value: unknown): AnalysisRecord | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const a = value as Partial<AnalysisRecord>;
+  if (a.captured === true) {
+    // The file name is ours alone; never a path read from a manifest.
+    if (a.file !== ANALYSIS_ARCHIVE_NAME || typeof a.size !== 'number' || typeof a.sha256 !== 'string') {
+      return undefined;
+    }
+    return {
+      captured: true,
+      file: a.file,
+      size: a.size,
+      sha256: a.sha256,
+      tracks: typeof a.tracks === 'number' ? a.tracks : undefined,
+      cueSections: typeof a.cueSections === 'number' ? a.cueSections : undefined,
+    };
+  }
+  return {
+    captured: false,
+    reason: typeof a.reason === 'string' ? a.reason : 'Cue points and beat grids were not kept.',
+  };
+}
+
 export interface BackupSet {
   id: string;
   createdAt: string;
@@ -152,6 +202,14 @@ export interface BackupSet {
    * ignore it.
    */
   health?: LibraryVerdict;
+  /**
+   * The cue-point archive (`analysis.zip`, see `analysis.ts`). Deliberately NOT
+   * in `files`: nothing in `files` is anything but a library file, so no code
+   * path can restore the archive onto a drive by accident. Optional and
+   * additive; the two vaults' manifests may differ here when the archive
+   * verified in only one of them.
+   */
+  analysis?: AnalysisRecord;
 }
 
 export interface StoredBackup extends BackupSet {
@@ -259,6 +317,9 @@ async function readVaultSets(
       const set: BackupSet = { ...parsed, id: entry.name };
       if (health) set.health = health;
       else delete set.health;
+      const analysis = cleanAnalysis((parsed as { analysis?: unknown }).analysis);
+      if (analysis) set.analysis = analysis;
+      else delete set.analysis;
       sets.push(set);
     } catch {
       warnings.push(`Snapshot "${entry.name}" has a corrupt manifest.`);
@@ -281,6 +342,8 @@ export async function listBackups(root: FileSystemDirectoryHandle): Promise<Back
       const existing = merged.get(set.id);
       if (existing) {
         existing.vaults.push(vault.id);
+        // The archive may have verified in one vault only; that one's record is the true one.
+        if (set.analysis?.captured && !existing.analysis?.captured) existing.analysis = set.analysis;
       } else {
         merged.set(set.id, { ...set, vaults: [vault.id] });
       }
@@ -403,6 +466,15 @@ export interface CreateBackupOptions {
    * whoever asked for the snapshot; this only adds a reason to keep everything.
    */
   prune?: boolean;
+  /**
+   * Also keep cue points and beat grids (`analysis.zip`, see `analysis.ts`).
+   * Reads every analysis file on the drive, so it is slow on a big stick, and it
+   * can never fail the library backup: whatever goes wrong is said in
+   * `analysis.reason` and the library copy stands.
+   */
+  analysis?: boolean;
+  signal?: AbortSignal;
+  onAnalysisProgress?: (progress: AnalysisProgress) => void;
 }
 
 export interface CreateBackupResult {
@@ -421,6 +493,8 @@ export interface CreateBackupResult {
   doubt: string | null;
   /** How many older snapshots were on the drive, all of which are still there when `doubt` is set. */
   keptOlder: number;
+  /** What happened to the cue-point archive; absent when it was not asked for. */
+  analysis?: AnalysisRecord;
 }
 
 /**
@@ -527,6 +601,33 @@ export async function createBackup(
     );
   }
 
+  // Cue points and beat grids, when asked for. Collected before anything is
+  // written, and `collectAnalysis` never throws: a failure here is a sentence
+  // in the result, never a failed library backup.
+  let archive: { zip: Uint8Array; record: AnalysisRecord } | null = null;
+  let analysisRecord: AnalysisRecord | undefined;
+  if (options.analysis) {
+    const collected = await collectAnalysis(root, {
+      signal: options.signal,
+      onProgress: options.onAnalysisProgress,
+    });
+    if (collected.status === 'captured') {
+      archive = {
+        zip: collected.zip,
+        record: {
+          captured: true,
+          file: ANALYSIS_ARCHIVE_NAME,
+          size: collected.zip.byteLength,
+          sha256: await sha256Hex(collected.zip),
+          tracks: collected.stats.datFiles,
+          cueSections: collected.stats.cueSections,
+        },
+      };
+    } else {
+      analysisRecord = { captured: false, reason: collected.reason };
+    }
+  }
+
   const createdAt = new Date();
   const id = await uniqueBackupId(root, `${timestampSlug(createdAt)}_${options.reason}`);
 
@@ -543,10 +644,13 @@ export async function createBackup(
     appVersion: APP_VERSION,
     formatVersion: BACKUP_FORMAT_VERSION,
     health: verdict,
+    ...(analysisRecord ? { analysis: analysisRecord } : {}),
   };
 
   const warnings: string[] = [];
   const verifiedVaults: VaultId[] = [];
+  let archiveVaults = 0;
+  let archiveFailure = '';
   let firstFailure: unknown = null;
 
   for (const vault of VAULTS) {
@@ -576,6 +680,45 @@ export async function createBackup(
 
       if (allMatch) {
         verifiedVaults.push(vault.id);
+        // The library copy in this vault now stands on its own. The archive is
+        // written after it, verified the same way, and removed again if it does
+        // not verify; the manifest is rewritten only once it has.
+        if (archive) {
+          try {
+            await writeFileBytes(setDir, ANALYSIS_ARCHIVE_NAME, archive.zip);
+            const back = await readFileBytes(setDir, ANALYSIS_ARCHIVE_NAME);
+            if (
+              !back ||
+              back.byteLength !== archive.record.size ||
+              (await sha256Hex(back)) !== archive.record.sha256
+            ) {
+              throw new UsbAccessError('it did not verify after writing');
+            }
+            await writeTextFile(
+              setDir,
+              SET_MANIFEST_FILE,
+              JSON.stringify({ ...set, analysis: archive.record }, null, 2)
+            );
+            archiveVaults++;
+          } catch (error) {
+            archiveFailure =
+              classifyDriveError(error) === 'other'
+                ? error instanceof Error
+                  ? error.message
+                  : String(error)
+                : describeDriveError(error);
+            try {
+              await removeEntry(setDir, ANALYSIS_ARCHIVE_NAME);
+            } catch {
+              // A leftover file no manifest names is never read as an archive.
+            }
+            try {
+              await writeTextFile(setDir, SET_MANIFEST_FILE, JSON.stringify(set, null, 2));
+            } catch {
+              // The manifest written before the archive is still in place.
+            }
+          }
+        }
       } else {
         // A copy that failed verification must not sit in the vault looking real.
         await discardPartial(root, vault.path, id);
@@ -615,7 +758,42 @@ export async function createBackup(
     );
   }
 
-  const stored: StoredBackup = { ...set, vaults: verifiedVaults };
+  if (archive) {
+    if (archiveVaults > 0) {
+      analysisRecord = archive.record;
+      if (archiveVaults < verifiedVaults.length) {
+        warnings.push('Cue points and beat grids were kept in only one of the two backup copies.');
+      }
+    } else {
+      analysisRecord = {
+        captured: false,
+        reason: `The library was backed up, but the cue points and beat grids could not be saved with it: ${archiveFailure || 'the drive did not accept the file'}.`,
+      };
+      // Say so on the drive too, or the list would show a snapshot that simply
+      // never mentions cue points. Best effort: the library copy is already safe.
+      for (const vault of VAULTS) {
+        if (!verifiedVaults.includes(vault.id)) continue;
+        try {
+          const setDir = await getDirectory(root, [...vault.path, id]);
+          if (setDir) {
+            await writeTextFile(
+              setDir,
+              SET_MANIFEST_FILE,
+              JSON.stringify({ ...set, analysis: analysisRecord }, null, 2)
+            );
+          }
+        } catch {
+          // The manifest without the note is still a valid one.
+        }
+      }
+    }
+  }
+
+  const stored: StoredBackup = {
+    ...set,
+    vaults: verifiedVaults,
+    ...(analysisRecord ? { analysis: analysisRecord } : {}),
+  };
   let prunedIds: string[] = [];
   try {
     if (options.prune !== false && doubt === null) {
@@ -630,7 +808,16 @@ export async function createBackup(
     );
   }
 
-  return { set: stored, verifiedVaults, warnings, prunedIds, verdict, doubt, keptOlder: existing.length };
+  return {
+    set: stored,
+    verifiedVaults,
+    warnings,
+    prunedIds,
+    verdict,
+    doubt,
+    keptOlder: existing.length,
+    ...(analysisRecord ? { analysis: analysisRecord } : {}),
+  };
 }
 
 /**
@@ -1149,6 +1336,68 @@ export async function findLibrariesInVaults(
 /* -------------------------------------------------------- index + note files */
 
 /** Human-readable vault index. Never read back as a source of truth. */
+export interface OpenedAnalysisArchive {
+  /** The snapshot the archive came from. */
+  id: string;
+  createdAt: string;
+  /** Analysis files in the archive (the index entry is not counted). */
+  files: number;
+  /**
+   * The archive as a read-only drive: its entries sit at their original paths
+   * (`PIONEER/USBANLZ/...`), so whatever reads analysis off a drive reads it
+   * from here unchanged.
+   */
+  root: FileSystemDirectoryHandle;
+}
+
+/**
+ * Open the newest cue-point archive on the drive that still matches its checksum.
+ *
+ * Read-only (works on a `virtual-fs.ts` handle) and never throws: no backups,
+ * no archive, a damaged archive in both vaults, or an unplugged drive all give
+ * null. A copy that fails its checksum in one vault is passed over for the
+ * other; an archive is never half-trusted.
+ */
+export async function openAnalysisArchive(
+  root: FileSystemDirectoryHandle
+): Promise<OpenedAnalysisArchive | null> {
+  try {
+    const { sets } = await listBackups(root);
+    for (const set of sets) {
+      const record = set.analysis;
+      if (!record?.captured || !record.sha256) continue;
+      for (const vault of VAULTS) {
+        if (!set.vaults.includes(vault.id)) continue;
+        try {
+          const setDir = await getDirectory(root, [...vault.path, set.id]);
+          const bytes = setDir ? await readFileBytes(setDir, ANALYSIS_ARCHIVE_NAME) : null;
+          if (!bytes || (await sha256Hex(bytes)) !== record.sha256) continue;
+          const { entries } = readStoredZip(new Uint8Array(bytes));
+          const files: File[] = [];
+          for (const entry of entries) {
+            if (!/^PIONEER\/USBANLZ\//i.test(entry.path)) continue;
+            const copy = entry.data.slice();
+            const file = new File([copy], entry.path.split('/').pop() ?? 'ANLZ0000.DAT');
+            // The bytes are already in memory; hand them back directly rather than
+            // through a Blob read (which some environments do not implement).
+            Object.defineProperty(file, 'arrayBuffer', { value: async () => copy.buffer.slice(0) });
+            // `createVirtualRoot` drops the first segment as the picked folder's name.
+            Object.defineProperty(file, 'webkitRelativePath', { value: `archive/${entry.path}` });
+            files.push(file);
+          }
+          if (files.length === 0) continue;
+          return { id: set.id, createdAt: set.createdAt, files: files.length, root: createVirtualRoot(files) };
+        } catch {
+          // Try the other vault, then an older snapshot.
+        }
+      }
+    }
+  } catch {
+    // No backups that can be listed is the same answer as no archive.
+  }
+  return null;
+}
+
 async function refreshVaultIndexes(root: FileSystemDirectoryHandle): Promise<void> {
   const { sets } = await listBackups(root);
   for (const vault of VAULTS) {

@@ -23,6 +23,7 @@ import { readEngineLibraryWithCues, ENGINE_DB_RELPATH, type EngineLibrary } from
 import { toRekordboxXml, countEntries } from './xml';
 import { salvagePdb } from './pdb-salvage';
 import { attachAnalysis, type AttachReport } from './attach-analysis';
+import { openAnalysisArchive } from '@/lib/usb/backup';
 import { findUsbAnlz } from './anlz-files';
 import { findLibrariesInVaults } from '@/lib/usb/backup';
 import { parseRekordboxDatabaseFromFile } from '@/lib/rekordbox-parser';
@@ -355,6 +356,29 @@ export async function attemptRecovery(root: FileSystemDirectoryHandle, options: 
     }
   }
 
+  // Nothing from the drive's own analysis files (the folder is gone, or none of
+  // it matched): a backup made by this app may carry a cue-point archive. Used
+  // ONLY then - an older archive must never overrule what the drive says now.
+  let archiveUsed: { createdAt: string; cues: number; grids: number } | undefined;
+  if (best?.library && !(analysis && (analysis.tracksGivenCues > 0 || analysis.tracksGivenGrid > 0))) {
+    try {
+      const archive = await openAnalysisArchive(root);
+      if (archive) {
+        const attached = await attachAnalysis(archive.root, best.library, { signal: options.signal });
+        if (attached.report.tracksGivenCues > 0 || attached.report.tracksGivenGrid > 0) {
+          best.library = attached.db;
+          archiveUsed = {
+            createdAt: archive.createdAt,
+            cues: attached.report.tracksGivenCues,
+            grids: attached.report.tracksGivenGrid,
+          };
+        }
+      }
+    } catch {
+      // The archive is a bonus; recovery stands without it.
+    }
+  }
+
   const advice: string[] = [];
   let summary: string;
 
@@ -405,7 +429,13 @@ export async function attemptRecovery(root: FileSystemDirectoryHandle, options: 
     const withCues = tracks.filter((t) => t.cues && t.cues.length > 0).length;
     const withGrid = tracks.filter((t) => t.beatGrid && t.beatGrid.length > 0).length;
     const fromDrive = analysis?.tracksGivenCues ?? 0;
-    if (fromDrive > 0 && fromDrive === withCues) {
+    if (archiveUsed) {
+      const day = archiveUsed.createdAt.slice(0, 10);
+      summary +=
+        archiveUsed.cues > 0
+          ? ` The analysis files on the drive gave no cue points, so cue points for ${archiveUsed.cues} of ${tracks.length} tracks were read from the cue-point archive in the backup of ${day} and are in the file. They are as they were on that day; anything set since is not there.`
+          : ` The analysis files on the drive gave nothing, and the cue-point archive in the backup of ${day} had no cue points set, but beat grids for ${archiveUsed.grids} of ${tracks.length} tracks were read from it and are in the file.`;
+    } else if (fromDrive > 0 && fromDrive === withCues) {
       summary += ` Cue points for ${withCues} of ${tracks.length} tracks were read from the analysis files on the drive and are in the file.`;
     } else if (fromDrive > 0) {
       summary += ` Cue points came back for ${withCues} of ${tracks.length} tracks and are in the file; ${fromDrive} of them were read from the analysis files on the drive.`;

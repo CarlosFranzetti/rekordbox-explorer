@@ -52,7 +52,7 @@ export function useRekordbox() {
   const autoBackupAfterLoad = useCallback(
     async (handle: FileSystemDirectoryHandle, database: RekordboxDatabase) => {
       try {
-        const { autoBackup, backupLimit } = getSettings();
+        const { autoBackup, backupLimit, backupCues } = getSettings();
         if (!autoBackup || !canWriteToDirectory(handle)) return;
 
         const outcome = await runAutoBackup({
@@ -60,6 +60,7 @@ export function useRekordbox() {
           trackCount: database.tracks.length,
           playlistCount: countPlaylists(database.playlists),
           limit: backupLimit,
+          analysis: backupCues,
         });
 
         switch (outcome.kind) {
