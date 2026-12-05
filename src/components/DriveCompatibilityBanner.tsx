@@ -81,6 +81,7 @@ export function DriveCompatibilityBanner({ drive }: { drive: DriveReport }) {
             className="h-7 shrink-0 px-2 text-xs"
             onClick={() => setExpanded((v) => !v)}
             aria-expanded={expanded}
+            aria-label={expanded ? 'Hide compatibility details' : 'Show compatibility details'}
           >
             {expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
             <span className="ml-1 hidden sm:inline">{expanded ? 'Less' : 'Details'}</span>

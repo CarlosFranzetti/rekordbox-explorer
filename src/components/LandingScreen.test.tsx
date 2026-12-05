@@ -126,7 +126,7 @@ describe('LandingScreen on a computer', () => {
   it('opens a tool dialog from its row', () => {
     const { container } = setup();
     press(row(container, 'Recover a damaged library'));
-    expect(container.querySelector('[role=dialog]')).toBeTruthy();
+    expect(document.querySelector('[role=dialog]')).toBeTruthy();
   });
 
   it('does not show the upload reassurance where there is a real directory picker', () => {

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Download, Hammer, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Modal } from '@/components/ui/modal';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -115,9 +116,11 @@ export function RebuildFromDriveDialog({
     setTimeout(() => URL.revokeObjectURL(url), 30_000);
   }
 
-  if (!open) {
-    if (trigger) return <>{trigger(() => setOpen(true))}</>;
-    return (
+  // The trigger stays mounted while the dialog is open, so focus has somewhere
+  // to return to when it closes.
+  const opener = trigger ? (
+    trigger(() => setOpen(true))
+  ) : (
       <Button
         variant="ghost"
         size="sm"
@@ -128,17 +131,17 @@ export function RebuildFromDriveDialog({
         <Hammer className="h-4 w-4" />
         <span>Rebuild from files</span>
       </Button>
-    );
-  }
+  );
 
   const report = result?.report;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/60 p-4">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="rebuild-title"
+    <>
+      {opener}
+      {open && (
+      <Modal
+        labelledBy="rebuild-title"
+        onClose={close}
         className="my-8 w-full max-w-lg rounded-lg border border-border bg-card p-4 shadow-xl"
       >
         <div className="mb-3 flex items-center justify-between">
@@ -310,8 +313,9 @@ export function RebuildFromDriveDialog({
             </Button>
           </div>
         )}
-      </div>
-    </div>
+      </Modal>
+      )}
+    </>
   );
 }
 

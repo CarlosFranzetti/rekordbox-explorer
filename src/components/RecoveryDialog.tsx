@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import type { ReactNode } from 'react';
 import { LifeBuoy, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Modal } from '@/components/ui/modal';
 import { attemptRecovery, type RecoveryReport } from '@/lib/recovery';
 import { RecoveryReportView } from '@/components/RecoveryReportView';
 
@@ -28,6 +29,7 @@ export function RecoveryDialog({
   trigger?: (open: () => void) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const titleId = useId();
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [report, setReport] = useState<RecoveryReport | null>(null);
@@ -63,9 +65,11 @@ export function RecoveryDialog({
     setTimeout(() => URL.revokeObjectURL(url), 30_000);
   }
 
-  if (!open) {
-    if (trigger) return <>{trigger(() => setOpen(true))}</>;
-    return (
+  // The trigger stays mounted while the dialog is open, so focus has somewhere
+  // to return to when it closes.
+  const opener = trigger ? (
+    trigger(() => setOpen(true))
+  ) : (
       <Button
         variant="ghost"
         size="sm"
@@ -76,14 +80,19 @@ export function RecoveryDialog({
         <LifeBuoy className="h-4 w-4" />
         <span className="hidden sm:inline">Recovery</span>
       </Button>
-    );
-  }
+  );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/60 p-4">
-      <div className="my-8 w-full max-w-lg rounded-lg border border-border bg-card p-4 shadow-xl">
+    <>
+      {opener}
+      {open && (
+      <Modal
+        labelledBy={titleId}
+        onClose={() => setOpen(false)}
+        className="my-8 w-full max-w-lg rounded-lg border border-border bg-card p-4 shadow-xl"
+      >
         <div className="mb-3 flex items-center justify-between">
-          <h2 className="flex items-center gap-2 text-base font-semibold">
+          <h2 id={titleId} className="flex items-center gap-2 text-base font-semibold">
             <LifeBuoy className="h-4 w-4" />
             Attempt USB recovery
           </h2>
@@ -121,7 +130,8 @@ export function RecoveryDialog({
         )}
 
         {report && <RecoveryReportView report={report} onDownload={download} />}
-      </div>
-    </div>
+      </Modal>
+      )}
+    </>
   );
 }

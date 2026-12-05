@@ -73,6 +73,7 @@ export function SettingsPanel({
         <Button
           variant="ghost"
           size="icon"
+          aria-label="Settings"
           className="h-10 w-10 text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
         >
           <Settings className="h-5 w-5" />
@@ -81,7 +82,7 @@ export function SettingsPanel({
       <PopoverContent side="top" align="start" className="w-64 bg-popover p-4">
         <div className="flex items-center justify-between mb-4">
           <h3 className="font-semibold text-foreground">Settings</h3>
-          <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => setOpen(false)}>
+          <Button variant="ghost" size="icon" className="h-6 w-6" aria-label="Close settings" onClick={() => setOpen(false)}>
             <X className="h-4 w-4" />
           </Button>
         </div>

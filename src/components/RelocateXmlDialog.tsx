@@ -1,7 +1,8 @@
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { ArrowRightLeft, Download, FileUp } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Modal } from '@/components/ui/modal';
 import { relocateXml, summariseLocations, type LocationSummary, type RelocateResult } from '@/lib/xml-relocate';
 import { readXmlExactly, relocatedName } from '@/lib/xml-file';
 
@@ -21,6 +22,7 @@ import { readXmlExactly, relocatedName } from '@/lib/xml-file';
 /** `trigger` replaces the built-in button: it is given the function that opens the dialog. */
 export function RelocateXmlDialog({ trigger }: { trigger?: (open: () => void) => ReactNode } = {}) {
   const [open, setOpen] = useState(false);
+  const titleId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const [fileName, setFileName] = useState('');
   const [xml, setXml] = useState<string | null>(null);
@@ -86,24 +88,27 @@ export function RelocateXmlDialog({ trigger }: { trigger?: (open: () => void) =>
     setTimeout(() => URL.revokeObjectURL(url), 30_000);
   }
 
-  if (!open) {
-    if (trigger) return <>{trigger(() => setOpen(true))}</>;
-    return (
+  // The trigger stays mounted while the dialog is open, so focus has somewhere
+  // to return to when it closes.
+  const opener = trigger ? (
+    trigger(() => setOpen(true))
+  ) : (
       <Button variant="ghost" size="sm" className="w-full gap-2 text-xs text-muted-foreground" onClick={() => setOpen(true)}>
         <ArrowRightLeft className="h-4 w-4" />
         Moved your music? Point a rekordbox XML at the new drive
       </Button>
-    );
-  }
+  );
 
   const field =
     'h-10 w-full rounded-md border border-border bg-background px-3 font-mono text-sm text-foreground';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/60 p-4">
-      <div role="dialog" aria-label="Relocate a rekordbox XML" className="my-8 w-full max-w-lg space-y-4 rounded-lg border border-border bg-card p-4 text-left shadow-xl">
+    <>
+      {opener}
+      {open && (
+      <Modal labelledBy={titleId} onClose={close} className="my-8 w-full max-w-lg space-y-4 rounded-lg border border-border bg-card p-4 text-left shadow-xl">
         <div className="flex items-center justify-between">
-          <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
+          <h2 id={titleId} className="flex items-center gap-2 text-base font-semibold text-foreground">
             <ArrowRightLeft className="h-4 w-4" />
             Point an XML at another drive
           </h2>
@@ -243,7 +248,8 @@ export function RelocateXmlDialog({ trigger }: { trigger?: (open: () => void) =>
             )}
           </div>
         )}
-      </div>
-    </div>
+      </Modal>
+      )}
+    </>
   );
 }
