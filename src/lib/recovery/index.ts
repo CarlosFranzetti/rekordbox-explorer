@@ -22,6 +22,8 @@ import { assessPdb, assessSqlite, describeSidecar, type Assessment } from './ass
 import { readEngineLibraryWithCues, ENGINE_DB_RELPATH, type EngineLibrary } from './engine';
 import { toRekordboxXml, countEntries } from './xml';
 import { salvagePdb } from './pdb-salvage';
+import { attachAnalysis, type AttachReport } from './attach-analysis';
+import { findUsbAnlz } from './anlz-files';
 import { findLibrariesInVaults } from '@/lib/usb/backup';
 import { parseRekordboxDatabaseFromFile } from '@/lib/rekordbox-parser';
 import { decrypt, DEFAULT_KEY } from '@/lib/onelibrary/sqlcipher';
@@ -57,6 +59,20 @@ export interface RecoveryReport {
   summary: string;
   /** What the user should do next, in order. */
   advice: string[];
+  /** Present only when the drive has PIONEER/USBANLZ and it was read for the best source. */
+  analysis?: AttachReport;
+}
+
+export interface RecoveryOptions {
+  /** Called while analysis files are read, which is the only long step on a big stick. */
+  onProgress?: (p: RecoveryProgress) => void;
+  signal?: AbortSignal;
+}
+
+export interface RecoveryProgress {
+  phase: 'analysis';
+  done: number;
+  total: number;
 }
 
 const LEGACY_FILES = [
@@ -177,7 +193,7 @@ function applySalvage(source: RecoverySource, bytes: Uint8Array, fileName: strin
   }
 }
 
-export async function attemptRecovery(root: FileSystemDirectoryHandle): Promise<RecoveryReport> {
+export async function attemptRecovery(root: FileSystemDirectoryHandle, options: RecoveryOptions = {}): Promise<RecoveryReport> {
   const sources: RecoverySource[] = [];
 
   // 1. Legacy PDB databases.
@@ -314,6 +330,25 @@ export async function attemptRecovery(root: FileSystemDirectoryHandle): Promise<
   );
   const best = usable[0];
 
+  // export.pdb and OneLibrary carry no cues; they sit in USBANLZ beside them.
+  // Only the winning library is read against it (thousands of small files), and
+  // nothing in here may make recovery fail: on any error the library stays as it was.
+  let analysis: AttachReport | undefined;
+  if (best?.library) {
+    try {
+      if (await findUsbAnlz(root)) {
+        const attached = await attachAnalysis(root, best.library, {
+          signal: options.signal,
+          onProgress: (p) => options.onProgress?.({ phase: 'analysis', ...p }),
+        });
+        best.library = attached.db;
+        analysis = attached.report;
+      }
+    } catch {
+      best.sidecarNotes.push('The analysis files on the drive could not be read, so cue points were not added.');
+    }
+  }
+
   const advice: string[] = [];
   let summary: string;
 
@@ -351,21 +386,35 @@ export async function attemptRecovery(root: FileSystemDirectoryHandle): Promise<
     }
     // Say whether the cue points came too. They are what a DJ asks about first,
     // and silence would be read as "yes".
-    const withCues = best.library?.tracks.filter((t) => t.cues && t.cues.length > 0).length ?? 0;
-    summary +=
-      withCues > 0
-        ? ` Cue points came back for ${withCues} of them and are in the file.`
-        : ' Cue points and beat grids are not in this copy of the library, so the file has none; rekordbox will analyse the tracks again.';
+    const tracks = best.library?.tracks ?? [];
+    const withCues = tracks.filter((t) => t.cues && t.cues.length > 0).length;
+    const withGrid = tracks.filter((t) => t.beatGrid && t.beatGrid.length > 0).length;
+    const fromDrive = analysis?.tracksGivenCues ?? 0;
+    if (fromDrive > 0 && fromDrive === withCues) {
+      summary += ` Cue points for ${withCues} of ${tracks.length} tracks were read from the analysis files on the drive and are in the file.`;
+    } else if (fromDrive > 0) {
+      summary += ` Cue points came back for ${withCues} of ${tracks.length} tracks and are in the file; ${fromDrive} of them were read from the analysis files on the drive.`;
+    } else if (withCues > 0) {
+      summary += ` Cue points came back for ${withCues} of them and are in the file.`;
+    } else if (analysis && (analysis.tracksGivenGrid > 0 || withGrid > 0)) {
+      summary += ` The analysis files on the drive had no cue points set, but beat grids for ${withGrid} of ${tracks.length} tracks were read from them and are in the file.`;
+    } else if (analysis) {
+      summary += ' The analysis files on the drive did not match any of these tracks, so the file has no cue points or beat grids; rekordbox will analyse the tracks again.';
+    } else {
+      summary += ' Cue points and beat grids are not in this copy of the library, so the file has none; rekordbox will analyse the tracks again.';
+    }
   }
 
   const xml = best?.library
     ? toRekordboxXml(best.library, { volumeName: root.name || 'USB' })
     : undefined;
 
-  return { sources, best, recovered: Boolean(best), xml, summary, advice };
+  return { sources, best, recovered: Boolean(best), xml, summary, advice, ...(analysis ? { analysis } : {}) };
 }
 
 export { assessPdb, assessSqlite, describeSidecar } from './assess';
 export { readEngineLibrary, ENGINE_DB_RELPATH } from './engine';
 export { toRekordboxXml, countEntries } from './xml';
 export type { Assessment } from './assess';
+export { attachAnalysis } from './attach-analysis';
+export type { AttachReport } from './attach-analysis';

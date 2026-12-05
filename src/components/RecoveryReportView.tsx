@@ -1,6 +1,6 @@
 import { AlertTriangle, CheckCircle2, Download, XCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import type { RecoveryReport, RecoverySource } from '@/lib/recovery';
+import type { AttachReport, RecoveryReport, RecoverySource } from '@/lib/recovery';
 
 /**
  * The result of a recovery run: summary, the download, what to do next, and the
@@ -62,6 +62,15 @@ function SourceRow({ source }: { source: RecoverySource }) {
   );
 }
 
+function analysisLine(a: AttachReport): string {
+  const n = (x: number, one: string, many: string) => `${x.toLocaleString()} ${x === 1 ? one : many}`;
+  if (a.analysisFiles === 0) return 'The analysis folder on the drive had no readable files, so no cue points were added.';
+  let line = `Analysis files on the drive: ${n(a.analysisFiles, 'file', 'files')} read, ${n(a.matched, 'track', 'tracks')} matched; ${n(a.cuesAttached, 'cue point', 'cue points')} and ${n(a.tracksGivenGrid, 'beat grid', 'beat grids')} added.`;
+  if (a.keptOwnCues > 0) line += ` ${n(a.keptOwnCues, 'track kept', 'tracks kept')} the cue points its own library had.`;
+  if (a.failedReads > 0) line += ` ${n(a.failedReads, 'file', 'files')} could not be read.`;
+  return line;
+}
+
 export function RecoveryReportView({
   report,
   onDownload,
@@ -81,6 +90,8 @@ export function RecoveryReportView({
       >
         <p className="text-sm font-medium text-foreground">{report.summary}</p>
       </div>
+
+      {report.analysis && <p className="text-xs text-muted-foreground">{analysisLine(report.analysis)}</p>}
 
       {report.xml && children}
 

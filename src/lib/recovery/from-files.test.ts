@@ -146,6 +146,7 @@ describe('recovery from picked files alone', () => {
     expect(report.best?.kind).toBe('engine');
     expect(report.best?.playlistCount).toBe(2);
     expect(report.best?.trackCount).toBe(3);
+    expect(report.analysis).toBeUndefined(); // picked files have no USBANLZ, so nothing is read for cues
     expect(report.xml).toContain('Name="Warmup"');
     expect(report.xml).toContain('Name="Peak"');
     expect(report.xml).toContain('Name="Afterglow"');
