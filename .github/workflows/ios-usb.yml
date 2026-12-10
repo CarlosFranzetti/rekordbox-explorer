@@ -1,0 +1,25 @@
+name: Build native USB player
+on:
+  pull_request:
+    paths:
+      - 'ios/**'
+      - 'src/lib/rekordbox-parser.ts'
+      - 'package*.json'
+      - '.github/workflows/ios-usb.yml'
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run build:ios-reader
+      - run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+      - working-directory: ios
+        run: |
+          xcodegen generate
+          xcodebuild -project RekordboxUSB.xcodeproj -scheme RekordboxUSB -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build

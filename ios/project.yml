@@ -1,0 +1,29 @@
+name: RekordboxUSB
+options:
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  RekordboxUSB:
+    type: application
+    platform: iOS
+    sources:
+      - USBPlayer
+      - path: dist/reader.js
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.carlosfranzetti.rekordboxusb
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Rekordbox USB
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.music
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        CURRENT_PROJECT_VERSION: 1
+        MARKETING_VERSION: "0.1"
+        TARGETED_DEVICE_FAMILY: "1,2"
+schemes:
+  RekordboxUSB:
+    build:
+      targets:
+        RekordboxUSB: all
