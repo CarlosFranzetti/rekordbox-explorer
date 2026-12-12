@@ -1,5 +1,5 @@
 import { useCallback, useDeferredValue, useState, useEffect, useMemo, useRef } from 'react';
-import { FileDown } from 'lucide-react';
+import { Pencil } from 'lucide-react';
 import { PlaylistSidebar } from './PlaylistSidebar';
 import { TrackTable } from './TrackTable';
 import { PlayerBar } from './PlayerBar';
@@ -13,9 +13,14 @@ import { ShortcutsHelp } from './ShortcutsHelp';
 import { SearchBar } from './SearchBar';
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable';
 import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
 import { useSettings } from '@/hooks/useSettings';
 import { useToast } from '@/hooks/use-toast';
-import { exportTracksToPdf } from '@/lib/pdf-export';
+import { usePlaylistEditor } from '@/hooks/usePlaylistEditor';
+import { supportsWriteAccess } from '@/lib/usb/fs';
+import { ExportMenu } from './ExportMenu';
+import { PlaylistEditor } from './playlist/PlaylistEditor';
+import { DevicesDialog } from './devices/DevicesDialog';
 import { DriveCompatibilityBanner } from './DriveCompatibilityBanner';
 import { createVirtualRoot, isDirectoryInputSupported, looksLikeDirectoryPick } from '@/lib/virtual-fs';
 import { AUDIO_ACCEPT, findLoose, type LooseAudio } from '@/lib/audio/loose';
@@ -45,7 +50,7 @@ interface LibraryViewProps {
   onNavigateUp: () => void;
   onLoadFileEntries: () => void;
   onReset: () => void;
-  /** Read the drive again, e.g. after a restore replaced its library files. */
+  /** Read the drive again, e.g. after a restore or a playlist write replaced its library files. */
   onReloadLibrary?: () => void;
 }
 
@@ -74,17 +79,17 @@ export function LibraryView({
   onReloadLibrary
 }: LibraryViewProps) {
   const [viewMode, setViewMode] = useState<ViewMode>(filesOnly ? 'files' : 'library');
-  const { 
-    colorScheme, 
-    fontSize, 
-    setColorScheme, 
-    setFontSize,
-    hiddenColumns,
-    toggleColumnVisibility,
-    autoBackup,
-    setAutoBackup
-  } = useSettings();
+  const settings = useSettings();
+  const { hiddenColumns } = settings;
   const { toast } = useToast();
+
+  // The playlist editor (for-later only). It renders the draft, so the sidebar
+  // shows unsaved work immediately; nothing reaches the drive until a commit.
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [devicesOpen, setDevicesOpen] = useState(false);
+  const editor = usePlaylistEditor(database);
+  const canWrite = supportsWriteAccess() && rootHandle != null;
+  const visiblePlaylists = editor.isDirty ? editor.playlists : database.playlists;
 
   // Load file entries when switching to files mode
   useEffect(() => {
@@ -94,23 +99,6 @@ export function LibraryView({
   }, [viewMode, fileEntries.length, onLoadFileEntries]);
 
   const currentPlaylistName = selectedPlaylist?.name || 'All Tracks';
-
-  // The PDF libraries are fetched on first use, so unlike everything else in this view the
-  // export can fail on the network: a dropped connection, or a tab left open across a deploy.
-  // Chrome keeps a failed dynamic import for the life of the page, so a plain retry cannot
-  // succeed once the network is back — the message has to say reload, not "try again".
-  const handleExportPdf = () => {
-    exportTracksToPdf(filteredTracks, currentPlaylistName, hiddenColumns).catch((error) => {
-      console.error('PDF export failed:', error);
-      toast({
-        title: 'Could not create the PDF',
-        description:
-          'Your library is unchanged. The PDF tools load the first time you export, and they could not load. ' +
-          'Make sure you are online, then reload the page, open your library again and retry.',
-        variant: 'destructive',
-      });
-    });
-  };
 
   // The queue is whatever is on screen, so next/previous follow the sort and
   // filter the user is actually looking at.
@@ -214,7 +202,7 @@ export function LibraryView({
       <ResizablePanelGroup direction="horizontal" className="h-full">
         <ResizablePanel defaultSize={24} minSize={16} maxSize={40} className="min-w-0">
           <PlaylistSidebar
-            playlists={database.playlists}
+            playlists={visiblePlaylists}
             libraries={libraries}
             rootHandle={rootHandle}
             selectedPlaylist={selectedPlaylist}
@@ -223,14 +211,8 @@ export function LibraryView({
             onViewModeChange={setViewMode}
             trackCount={database.tracks.length}
             onReset={onReset}
-            colorScheme={colorScheme}
-            onColorSchemeChange={setColorScheme}
-            fontSize={fontSize}
-            onFontSizeChange={setFontSize}
-            hiddenColumns={hiddenColumns}
-            onToggleColumn={toggleColumnVisibility}
-            autoBackup={autoBackup}
-            onAutoBackupChange={setAutoBackup}
+            settings={settings}
+            onOpenDevices={() => setDevicesOpen(true)}
             onReloadLibrary={onReloadLibrary}
           />
         </ResizablePanel>
@@ -265,6 +247,11 @@ export function LibraryView({
                     {filteredTracks.length} track{filteredTracks.length !== 1 ? 's' : ''}
                   </span>
                 )}
+                {editor.isDirty && (
+                  <Badge variant="secondary" className="shrink-0">
+                    {editor.changes.length} unsaved
+                  </Badge>
+                )}
               </div>
 
               {viewMode === 'library' && (
@@ -272,14 +259,28 @@ export function LibraryView({
                   <div className="w-72 max-w-[35vw]">
                     <SearchBar value={searchQuery} onChange={onSearchChange} />
                   </div>
-                  <Button
-                    variant="outline"
-                    size="icon"
-                    onClick={handleExportPdf}
-                    title="Export to PDF"
-                  >
-                    <FileDown className="h-4 w-4" />
-                  </Button>
+                  {!filesOnly && (
+                    <Button
+                      variant={editor.isDirty ? 'default' : 'outline'}
+                      size="sm"
+                      className="h-9 gap-1.5"
+                      onClick={() => setEditorOpen(true)}
+                      aria-label="Edit playlists"
+                    >
+                      <Pencil className="h-4 w-4" />
+                      <span className="hidden sm:inline">Edit</span>
+                    </Button>
+                  )}
+                  <ExportMenu
+                    tracks={filteredTracks}
+                    playlists={visiblePlaylists}
+                    playlistName={currentPlaylistName}
+                    columns={settings.exportColumns}
+                    pdfPageSize={settings.pdfPageSize}
+                    pdfOrientation={settings.pdfOrientation}
+                    pdfIncludeNumbers={settings.pdfIncludeNumbers}
+                    pdfIncludeFooter={settings.pdfIncludeFooter}
+                  />
                 </div>
               )}
             </header>
@@ -360,6 +361,22 @@ export function LibraryView({
       )}
 
       {showShortcuts && <ShortcutsHelp onClose={() => setShowShortcuts(false)} />}
+
+      <PlaylistEditor
+        open={editorOpen}
+        onOpenChange={setEditorOpen}
+        editor={editor}
+        tracks={database.tracks}
+        root={rootHandle ?? null}
+        canWrite={canWrite}
+        backupLimit={settings.backupLimit}
+        onCommitted={() => {
+          setEditorOpen(false);
+          onReloadLibrary?.();
+        }}
+      />
+
+      <DevicesDialog open={devicesOpen} onOpenChange={setDevicesOpen} />
 
       <PlayerBar
         {...audition}

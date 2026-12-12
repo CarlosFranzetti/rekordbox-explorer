@@ -64,5 +64,25 @@ declare module '@/lib/onelibrary/sqlite' {
   export function parseColumns(sql: string): string[];
 }
 
-// No sqlite-write declaration here: `main` never writes a OneLibrary and does not ship the
-// writer. That lives on `for-later` with the rest of the write path.
+declare module '@/lib/onelibrary/sqlite-write' {
+  export class SQLiteWriteError extends Error {}
+
+  export interface WritableTable {
+    name: string;
+    sql: string;
+    columns: string[];
+    rowidAlias?: string | null;
+    /** `__rowid` pins a row's b-tree key; without it the writer uses position. */
+    rows: Record<string, unknown>[];
+  }
+
+  export interface WritableIndex {
+    name: string;
+    sql: string;
+    table: string;
+    column: string;
+  }
+
+  export function buildRecord(values: unknown[]): Uint8Array;
+  export function writeDatabase(tables: WritableTable[], indexes?: WritableIndex[]): Uint8Array;
+}

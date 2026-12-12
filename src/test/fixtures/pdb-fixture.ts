@@ -7,8 +7,8 @@
  * implementations rather than confirming the writer agrees with itself.
  */
 
-import { encodeDeviceSqlString } from './devicesql';
-import type { PdbPlaylistEntry, PdbPlaylistNode } from './devicesql';
+import { encodeDeviceSqlString } from '@/lib/pdb/devicesql';
+import type { PdbPlaylistEntry, PdbPlaylistNode } from '@/lib/pdb/playlists';
 
 const PAGE_HEADER_SIZE = 0x28;
 const ROW_GROUP_SIZE = 0x24;
