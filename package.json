@@ -21,7 +21,8 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "build:ios-reader": "vite build --config ios/vite.config.ts"
   },
   "dependencies": {
     "@radix-ui/react-checkbox": "^1.3.2",
